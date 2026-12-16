@@ -61,6 +61,37 @@ async function upload(page: Page) {
   return media
 }
 
+test('Pages bundle serves camera permissions and all required local model assets', async ({ page, request }) => {
+  const home = await page.goto('/')
+  expect(home?.ok()).toBe(true)
+  expect(home?.headers()['permissions-policy']).toContain('camera=(self)')
+  expect(home?.headers()['permissions-policy']).toContain('microphone=()')
+  expect(home?.headers()['content-security-policy']).toContain("'wasm-unsafe-eval'")
+  expect(await page.evaluate(() => isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function')).toBe(true)
+
+  const assets = [
+    'face_landmarker.task',
+    'emotion-ferplus-12-int8.onnx',
+    'mediapipe/vision_wasm_internal.js',
+    'mediapipe/vision_wasm_internal.wasm',
+    'mediapipe/vision_wasm_nosimd_internal.js',
+    'mediapipe/vision_wasm_nosimd_internal.wasm',
+    'ort/ort-wasm-simd-threaded.mjs',
+    'ort/ort-wasm-simd-threaded.wasm',
+  ]
+  await Promise.all(assets.map(async (path) => {
+    const response = await request.head('/ai-assets/v1/' + path)
+    expect(response.ok(), path).toBe(true)
+    const headers = response.headers()
+    expect(headers['content-type'] ?? '', path).not.toContain('text/html')
+    if (headers['content-length']) {
+      expect(Number(headers['content-length']), path).toBeGreaterThan(0)
+      expect(Number(headers['content-length']), path).toBeLessThanOrEqual(25 * 1024 * 1024)
+    }
+    if (path.endsWith('.wasm')) expect(headers['content-type'], path).toContain('application/wasm')
+  }))
+})
+
 test('desktop and mobile layouts, playback controls, drag and drop, modes, and fullscreen', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -98,6 +129,11 @@ test('desktop and mobile layouts, playback controls, drag and drop, modes, and f
   expect(await media.evaluate((video: HTMLVideoElement) => video.playbackRate)).toBe(1.5)
   await page.getByRole('button', { name: 'Mute video', exact: true }).click()
   expect(await media.evaluate((video: HTMLVideoElement) => video.muted)).toBe(true)
+  await page.getByLabel('Video volume').fill('0.65')
+  await page.getByLabel('Video volume').fill('0')
+  await page.getByRole('button', { name: 'Unmute video', exact: true }).click()
+  expect(await media.evaluate((video: HTMLVideoElement) => video.volume)).toBeCloseTo(0.65)
+  expect(await media.evaluate((video: HTMLVideoElement) => video.muted)).toBe(false)
   await page.getByLabel('Seek video', { exact: true }).fill('2')
   await expect.poll(() => media.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeCloseTo(2, 1)
   await page.getByRole('button', { name: 'Fullscreen', exact: true }).click()
@@ -128,10 +164,13 @@ test('desktop and mobile layouts, playback controls, drag and drop, modes, and f
   })
   await page.getByLabel('Video player', { exact: true }).dispatchEvent('drop', { dataTransfer: transfer })
   await expect(page.getByRole('alert')).toContainText('video codec')
+  await expect(page.getByRole('button', { name: 'Play video', exact: true })).toBeDisabled()
+  await upload(page)
+  await expect(page.getByRole('button', { name: 'Play video', exact: true })).toBeEnabled()
   expect(errors).toEqual([])
 })
 
-test('real MediaPipe landmarks and FER+ predictions, absence, saved history, and camera teardown', async ({ page }) => {
+test('real MediaPipe landmarks and FER+ predictions, absence, saved history, and camera teardown', async ({ page, baseURL }) => {
   const failures: string[] = []
   const thirdParty: string[] = []
   page.on('console', (message) => {
@@ -139,7 +178,7 @@ test('real MediaPipe landmarks and FER+ predictions, absence, saved history, and
     if (message.type() === 'error' && message.text() !== 'INFO: Created TensorFlow Lite XNNPACK delegate for CPU.') failures.push(message.text())
   })
   page.on('request', (request) => {
-    if (!request.url().startsWith('http://localhost:4173') && !request.url().startsWith('blob:')) thirdParty.push(request.url())
+    if (!request.url().startsWith(baseURL + '/') && !request.url().startsWith('blob:')) thirdParty.push(request.url())
   })
   await cameraFixture(page)
   await page.goto('/')
@@ -190,6 +229,9 @@ test('real MediaPipe landmarks and FER+ predictions, absence, saved history, and
   await expect.poll(() => media.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true)
   await page.getByRole('button', { name: 'Stop monitoring' }).click()
   await expect.poll(() => page.evaluate(() => (window as Window & { fixtureTrack: MediaStreamTrack }).fixtureTrack.readyState)).toBe('ended')
+  await upload(page)
+  await expect(page.getByText('No reactions recorded', { exact: true })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('button', { name: 'Download report' })).toBeDisabled()
   await page.reload()
   await page.getByRole('button', { name: 'Session history', exact: true }).click()
   await page.getByRole('button', { name: /flower.webm/ }).first().click()

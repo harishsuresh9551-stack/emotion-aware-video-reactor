@@ -116,6 +116,11 @@ export function useSession() {
     active.current = null
   }, [save])
 
+  const reset = useCallback(() => {
+    finish()
+    setDisplay(null)
+  }, [finish])
+
   const begin = useCallback((video: string | null, duration: number) => {
     if (active.current) finish()
     const id = globalThis.crypto?.randomUUID?.() ?? String(Date.now()) + '-' + performance.now()
@@ -190,5 +195,5 @@ export function useSession() {
     }
   }, [publish, save])
 
-  return { display, storageError, begin, finish, send, expression, observe }
+  return { display, storageError, begin, finish, reset, send, expression, observe }
 }

@@ -74,7 +74,7 @@ export default function App() {
   const recovered = useRef(false)
   const prefersStill = useReducedMotion()
   const still = settings.reducedMotion || Boolean(prefersStill)
-  const { display, storageError, begin, finish, send, expression, observe } = useSession()
+  const { display, storageError, begin, finish, reset, send, expression, observe } = useSession()
 
   function capture(timestamp: number) {
     const video = videoRef.current
@@ -185,6 +185,7 @@ export default function App() {
   function load(next: File) {
     captured.current.clear()
     videoRef.current?.pause()
+    reset()
     setFile({ name: next.name, url: URL.createObjectURL(next) })
     setTime(0)
     setDuration(0)
@@ -289,7 +290,7 @@ export default function App() {
             notice={file ? notice : null} onNotice={setNotice} cinemaFullscreen={cinemaFullscreen}
             warning={alert.level === 'warning' || alert.level === 'drowsy' ? 'Eyes closed for ' + alert.closure.toFixed(1) + ' seconds' : null} />
           <div className="monitor-stack">
-            <CameraPanel videoRef={cameraRef} {...camera} onStart={activate} showLandmarks={settings.showLandmarks} />
+            <CameraPanel videoRef={cameraRef} {...camera} onStart={activate} showLandmarks={settings.showLandmarks} still={still} />
             <AlertnessPanel alert={alert} frame={camera.frame} signal={signal.current} soundEnabled={soundEnabled && audio.current.enabled}
               onSound={soundEnabled && audio.current.enabled ? () => setSheet('settings') : () => void enableSound()} />
             {soundError && <p className="inline-error" role="status">Audio could not be enabled. Try again in Settings.</p>}

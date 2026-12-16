@@ -1,9 +1,15 @@
-import { Component, useMemo, useRef, type ReactNode } from 'react'
-import { Canvas, useFrame } from '@react-three/fiber'
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createRoot, events, extend, useFrame, type RootStore } from '@react-three/fiber'
 import { useInView } from 'framer-motion'
-import { AdditiveBlending, Color, type Group, type LineBasicMaterial } from 'three'
+import {
+  AdditiveBlending, BufferAttribute, BufferGeometry, Color, Group, LineBasicMaterial, LineSegments,
+  Mesh, MeshBasicMaterial, Points, ShaderMaterial, TorusGeometry,
+} from 'three'
+
+extend({ BufferAttribute, BufferGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, Points, ShaderMaterial, TorusGeometry })
 
 const colors = ['#65e3e8', '#b49bff', '#fab979', '#80a7fb', '#f57e9e', '#9ccc84', '#a99af2', '#e872c2']
+const idleColor = '#a583fa'
 const vertex = `
   uniform float tick;
   uniform float energy;
@@ -48,21 +54,26 @@ function geometry() {
   return { points, edges: new Float32Array(edges) }
 }
 
-function Shell({ color, confidence, still }: { color: string; confidence: number; still: boolean }) {
+type OrbSignal = { tint: Color; confidence: number; moving: boolean }
+
+function Shell({ signal }: { signal: RefObject<OrbSignal> }) {
   const group = useRef<Group>(null)
   const lines = useRef<LineBasicMaterial>(null)
   const { points, edges } = useMemo(geometry, [])
-  const tint = useMemo(() => new Color(color), [color])
   const uniforms = useMemo(() => ({
-    tick: { value: 0 }, energy: { value: 0 }, tint: { value: new Color('#a583fa') },
+    tick: { value: 0 }, energy: { value: 0 }, tint: { value: new Color(idleColor) },
   }), [])
 
   useFrame(({ pointer }, delta) => {
-    const step = still ? 1 : Math.min(1, delta * 4)
+    const { tint, confidence, moving } = signal.current
+    const step = moving ? 1 - Math.exp(-delta * 5) : 1
     uniforms.tint.value.lerp(tint, step)
     uniforms.energy.value += (confidence - uniforms.energy.value) * step
-    lines.current?.color.lerp(tint, step)
-    if (!group.current || still) return
+    if (lines.current) {
+      lines.current.color.lerp(tint, step)
+      lines.current.opacity = 0.21 + uniforms.energy.value * 0.16
+    }
+    if (!group.current || !moving) return
     uniforms.tick.value += delta * (0.5 + 1.6 * uniforms.energy.value)
     group.current.rotation.y += delta * (0.19 + 0.16 * uniforms.energy.value)
     group.current.rotation.x += (0.17 + pointer.y * 0.38 - group.current.rotation.x) * 0.055
@@ -77,11 +88,11 @@ function Shell({ color, confidence, still }: { color: string; confidence: number
     </points>
     <lineSegments>
       <bufferGeometry><bufferAttribute attach="attributes-position" args={[edges, 3]} /></bufferGeometry>
-      <lineBasicMaterial ref={lines} color={color} transparent opacity={0.21 + confidence * 0.12} depthWrite={false} />
+      <lineBasicMaterial ref={lines} color={idleColor} transparent opacity={0.21} depthWrite={false} />
     </lineSegments>
     <mesh rotation={[Math.PI / 2.6, 0.2, 0.15]}>
       <torusGeometry args={[1.13, 0.004, 5, 72]} />
-      <meshBasicMaterial color={color} transparent opacity={0.42} />
+      <meshBasicMaterial color="#b59cf2" transparent opacity={0.43} />
     </mesh>
     <mesh rotation={[Math.PI / 3, 0.56, 0]}>
       <torusGeometry args={[1.21, 0.003, 5, 72]} />
@@ -94,23 +105,79 @@ function Fallback({ color }: { color: string }) {
   return <div className="orb-fallback" style={{ color }} />
 }
 
-class OrbBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+class OrbBoundary extends Component<{ onFailure: () => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? this.props.fallback : this.props.children }
+  componentDidCatch() { this.props.onFailure() }
+  render() { return this.state.failed ? null : this.props.children }
+}
+
+function OrbViewport({ color, confidence, moving }: { color: string; confidence: number; moving: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const store = useRef<RootStore | null>(null)
+  const tint = useMemo(() => new Color(color), [color])
+  const signal = useRef<OrbSignal>({ tint, confidence, moving })
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    signal.current = { tint, confidence, moving }
+    const state = store.current?.getState()
+    const loop = moving ? 'always' : 'demand'
+    if (state?.frameloop !== loop) state?.setFrameloop(loop)
+    state?.invalidate()
+  }, [tint, confidence, moving])
+
+  useEffect(() => {
+    const surface = canvas.current
+    const holder = surface?.parentElement
+    if (failed || !surface || !holder) return
+    let disposed = false
+    const root = createRoot(surface)
+    const fail = () => { if (!disposed) setFailed(true) }
+    const resize = () => {
+      const state = store.current?.getState()
+      if (!state || !holder.clientWidth || !holder.clientHeight) return
+      state.setSize(holder.clientWidth, holder.clientHeight)
+      state.invalidate()
+    }
+    const observer = new ResizeObserver(resize)
+    const contextLost = (event: Event) => {
+      event.preventDefault()
+      fail()
+    }
+    surface.addEventListener('webglcontextlost', contextLost)
+    void root.configure({
+      events,
+      dpr: 1,
+      frameloop: 'demand',
+      size: { width: holder.clientWidth, height: holder.clientHeight, top: 0, left: 0 },
+      camera: { position: [0, 0, 4], fov: 38 },
+      gl: { antialias: false, powerPreference: 'low-power', alpha: true },
+    }).then(() => {
+      if (disposed) return
+      store.current = root.render(<OrbBoundary onFailure={fail}><Shell signal={signal} /></OrbBoundary>)
+      store.current.getState().setFrameloop(signal.current.moving ? 'always' : 'demand')
+      observer.observe(holder)
+      resize()
+    }).catch(fail)
+    return () => {
+      disposed = true
+      observer.disconnect()
+      surface.removeEventListener('webglcontextlost', contextLost)
+      store.current = null
+      root.unmount()
+    }
+  }, [failed])
+
+  return failed ? <Fallback color={color} /> : <canvas ref={canvas} />
 }
 
 export default function Orb({ expression, confidence, still }: { expression: number; confidence: number; still: boolean }) {
-  const color = colors[expression] ?? '#a583fa'
+  const color = colors[expression] ?? idleColor
   const container = useRef<HTMLDivElement>(null)
   const visible = useInView(container, { margin: '160px' })
   const entered = useInView(container, { margin: '160px', once: true })
   return <div className="orb-canvas" aria-hidden="true" ref={container}>
-    {entered ? <OrbBoundary fallback={<Fallback color={color} />}>
-      <Canvas fallback={<Fallback color={color} />} dpr={1} frameloop={still || !visible ? 'demand' : 'always'}
-        camera={{ position: [0, 0, 4.0], fov: 38 }} gl={{ antialias: false, powerPreference: 'low-power', alpha: true }}>
-        <Shell color={color} confidence={confidence} still={still} />
-      </Canvas>
-    </OrbBoundary> : <Fallback color={color} />}
+    {entered ? <OrbViewport color={color} confidence={confidence} moving={expression >= 0 && !still && visible} /> : <Fallback color={color} />}
   </div>
 }

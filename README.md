@@ -15,6 +15,8 @@ npm ci
 npm run dev
 ```
 
+The default development address is [http://localhost:5173/](http://localhost:5173/). Browser camera access also works on the production site's HTTPS origin.
+
 On first setup, the asset script downloads two pinned, SHA-256-verified models into `public/ai-assets/v1` and copies the matching WASM runtimes from npm. Both development and production builds serve those files from the app’s own origin. The generated model and runtime directory is ignored by Git.
 
 1. Open or drop a local video into the player. Use an MP4 with H.264 or a WebM for the widest browser support.
@@ -34,8 +36,8 @@ The default alert goes from **Awake** to **Warning** after two seconds of contin
 | Layer | Implementation |
 | --- | --- |
 | Playback | React, TypeScript, and Vite drive an HTML video element with a local object URL. Player controls and the reaction timeline share the same playback position. |
-| Camera | A dedicated worker processes one transferred frame at a time, up to about 10 per second. MediaPipe runs on a WASM CPU delegate and returns 478 landmarks, head pose, and eye-blink coefficients. Frame cadence adapts to processing time. A throttled main-thread path covers browsers without a working worker. |
-| Expressions | ONNX Runtime Web runs quantized FER+ in single-threaded WASM. An aligned grayscale crop applies bounded contrast and brightness correction. Landmark frames continue while the classifier runs. Time-smoothed scores drive the Recharts probability graph and the React Three Fiber orb. Scores clear when the input becomes unreliable. |
+| Camera | A dedicated worker processes one transferred frame at a time, up to about 10 per second. MediaPipe runs on a WASM CPU delegate and returns 478 landmarks, head pose, and eye-blink coefficients. Frame cadence adapts to processing time. The mirrored overlay eases between measured positions and clears when landmarks disappear. A throttled main-thread path covers browsers without a working worker. |
+| Expressions | ONNX Runtime Web runs quantized FER+ in single-threaded WASM. An aligned grayscale crop applies bounded contrast and brightness correction. Landmark frames continue while the classifier runs. Time-smoothed scores drive the Recharts probability graph and the React Three Fiber orb. The orb animates with a valid expression signal and pauses offscreen or with reduced motion. Scores clear when the input becomes unreliable. |
 | Alertness | The monitor calibrates open-eye geometry separately for each eye, compensates for modest head angles, and checks both eyes before timing a sustained closure. A live waveform shows eye openness relative to calibration. The dashed line marks the current geometric threshold. |
 | Alarm | Web Audio generates three selectable tones after a direct user gesture enables sound. An observed recovery silences the alarm and keeps its controls open for the viewer. |
 | Storage | IndexedDB stores session duration, usable tracking time, averaged expression scores, eye-openness samples, drowsiness events, and timestamped reactions. Reports keep session time and video time separately. Older sessions remain readable and exportable. Settings and study notes stay in local storage. |
@@ -53,13 +55,14 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-The browser suite runs against the production preview and applies the same site-wide headers used by Cloudflare Pages. Set `SENTIENCE_BROWSER=chrome` to use an installed Chrome channel.
+The browser suite runs against the production preview and applies the same site-wide headers used by Cloudflare Pages. Set `SENTIENCE_BROWSER=chrome` to use an installed Chrome channel. Set `SENTIENCE_TEST_URL` to run the same suite against an existing Pages preview or published origin. For Vite development, filter to the real-inference test with `--grep 'real MediaPipe'`.
 
 | Automated coverage | Method |
 | --- | --- |
 | Blinks, winks, warning and drowsiness thresholds, alarm, automatic recovery, yawn, absence, smoothing, and older report formats | Unit tests with controlled timestamps, measurements, and saved records |
 | Real landmark and FER+ inference, a dimmed and moderately rotated portrait, blackout handling, stalled frames, timeline, and persistence | Browser worker with a public-domain portrait delivered through a test camera stream |
 | Camera permission, denial, teardown, worker fallback, and failed expression download | Chromium's native test camera, a denied permission fixture, and intercepted asset requests |
+| Production camera policy and model delivery | Browser checks for the camera-only Permissions Policy, secure context, and availability of the same-origin model and WASM assets |
 | Wake-up dialog over fullscreen playback, automatic pause, silencing after recovery, resume, and sound | Controlled metrics at the worker boundary and Web Audio PCM measurement |
 | Upload, drag-and-drop, unsupported codec, seek, playback speed, mute, cinema, study tools, responsive layout, and report download | Browser interaction with a CC0 WebM fixture |
 
@@ -74,7 +77,9 @@ Run these checks on the intended laptop and browser. The automated suite does no
 
 ## Deploy to Cloudflare Pages
 
-Connect this repository to a Pages project, select `main`, and use the repository root. Choose the React (Vite) preset or set **Build command** to `npm run build` and **Build output directory** to `dist`. The `.nvmrc` selects Node 22. The build downloads model assets before bundling and requires no secrets, server, or Cloudflare Functions. Cloudflare serves the privacy and content headers from `public/_headers`. [Cloudflare Pages build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/)
+Connect this repository to a Pages project, select `main`, and use the repository root. Choose the React (Vite) preset or set **Build command** to `npm run build` and **Build output directory** to `dist`. The `.nvmrc` selects Node 22. The build downloads model assets before bundling and requires no secrets, server, or Cloudflare Functions. Cloudflare serves the camera policy and content security headers from the built `dist/_headers`. [Cloudflare Pages build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/) · [Pages headers](https://developers.cloudflare.com/pages/configuration/headers/)
+
+For an existing Direct Upload project, Wrangler deploys the same `dist` directory with `wrangler pages deploy dist --project-name <project-name> --branch main`. This requires a Cloudflare account with permission to deploy that project. Use the HTTPS URL returned by Pages and verify camera access in the browser. [Cloudflare Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/)
 
 ## Model and asset attribution
 

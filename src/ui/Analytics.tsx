@@ -19,7 +19,9 @@ export const ExpressionPanel = memo(function ExpressionPanel({ probabilities, lo
       <PanelHeader icon={ChartNoAxesColumnIncreasing} title="Expression Analysis" right={<Badge tone={probabilities ? 'violet' : 'muted'}>{probabilities ? 'Live' : loading ? 'Loading' : 'Idle'}</Badge>} />
       <div className="expression-content">
         <div className="orb-block">
-          <Suspense fallback={<div className="orb-canvas" />}><Orb expression={winner} confidence={probabilities?.[winner] ?? 0} still={still} /></Suspense>
+          <div className="orb-visual">
+            <Suspense fallback={null}><Orb expression={winner} confidence={probabilities?.[winner] ?? 0} still={still} /></Suspense>
+          </div>
           <strong>{winner >= 0 ? EXPRESSIONS[winner] : 'Awaiting signal'}</strong>
           <span>{winner >= 0 && probabilities ? Math.round(probabilities[winner] * 100) + '% model confidence' : 'No face sample'}</span>
         </div>

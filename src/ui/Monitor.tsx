@@ -1,7 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react'
 import { Activity, AudioLines, Camera, ScanFace, ShieldCheck, Video, VideoOff } from 'lucide-react'
 import { ALERT_LABELS, type AlertSnapshot } from '../ai/alertness'
-import type { CameraStatus, EngineMode, EngineState, FrameResult, TrackingIssue } from '../ai/types'
+import type { CameraStatus, EngineMode, EngineState, FrameResult, Point, TrackingIssue } from '../ai/types'
 import { LEFT_EYE, RIGHT_EYE } from '../ai/geometry'
 import { Badge, PanelHeader } from './primitives'
 import type { SignalPoint } from '../signals'
@@ -18,44 +18,104 @@ const trackingTips: Record<TrackingIssue, string> = {
 const contour = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
 const lips = [61, 40, 37, 0, 267, 270, 291, 321, 314, 17, 84, 91]
 const brows = [[70, 63, 105, 66, 107], [336, 296, 334, 293, 300]]
+const nose = [168, 6, 197, 1, 2]
+const landmarksOnScreen = [10, 152, 234, 454, ...LEFT_EYE, ...RIGHT_EYE, 1, 13, 14, 168, 468, 473]
 
-function LandmarkOverlay({ frame }: { frame: FrameResult | null }) {
+function LandmarkOverlay({ frame, still }: { frame: FrameResult | null; still: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const prior = useRef<{ points: Point[]; aspect: number } | null>(null)
+  const points = frame?.landmarks
+  const aspect = frame?.aspect ?? 1
+  const limited = Boolean(frame?.issue)
+
   useEffect(() => {
     const canvas = ref.current
     const context = canvas?.getContext('2d')
     if (!canvas || !context) return
-    context.clearRect(0, 0, canvas.width, canvas.height)
-    if (!frame?.landmarks) return
-
-    // The preview and overlay share the same contain geometry and mirrored transform.
-    canvas.width = 640
-    canvas.height = Math.round(640 / frame.aspect)
-    const points = frame.landmarks
-    const x = (index: number) => points[index].x * canvas.width
-    const y = (index: number) => points[index].y * canvas.height
-
-    context.lineWidth = 1.6
-    context.strokeStyle = '#8deee8cc'
-    for (const indices of [contour, LEFT_EYE, RIGHT_EYE, lips, ...brows]) {
-      context.beginPath()
-      indices.forEach((index, i) => {
-        if (!i) context.moveTo(x(index), y(index))
-        else context.lineTo(x(index), y(index))
-      })
-      if (!brows.includes(indices)) context.closePath()
-      context.stroke()
+    if (!points || points.length <= 454) {
+      context.clearRect(0, 0, canvas.width, canvas.height)
+      prior.current = null
+      return
     }
 
-    context.fillStyle = '#c2fff1'
-    for (const index of [...contour, ...LEFT_EYE, ...RIGHT_EYE, 1, 13, 14, 168, 468, 473]) {
+    const width = 640
+    const height = Math.round(width / aspect)
+    if (canvas.width !== width) canvas.width = width
+    if (canvas.height !== height) canvas.height = height
+    const previous = prior.current?.aspect === aspect ? prior.current.points : null
+    prior.current = { points, aspect }
+
+    function draw(progress: number) {
+      if (!context || !points) return
+      const x = (index: number) => (points[index].x + ((previous?.[index]?.x ?? points[index].x) - points[index].x) * (1 - progress)) * width
+      const y = (index: number) => (points[index].y + ((previous?.[index]?.y ?? points[index].y) - points[index].y) * (1 - progress)) * height
+      context.clearRect(0, 0, width, height)
+      context.lineCap = 'round'
+      context.lineJoin = 'round'
+      const ink = limited ? '#f6bd86' : '#95f2ec'
+
+      context.lineWidth = 1.05
+      context.strokeStyle = ink
+      context.globalAlpha = 0.51
+      for (const indices of [contour, lips, nose, ...brows]) {
+        context.beginPath()
+        indices.forEach((index, i) => i ? context.lineTo(x(index), y(index)) : context.moveTo(x(index), y(index)))
+        if (indices === contour || indices === lips) context.closePath()
+        context.stroke()
+      }
+
+      context.globalAlpha = 0.89
+      context.lineWidth = 1.65
+      for (const eye of [LEFT_EYE, RIGHT_EYE]) {
+        context.beginPath()
+        eye.forEach((index, i) => i ? context.lineTo(x(index), y(index)) : context.moveTo(x(index), y(index)))
+        context.closePath()
+        context.stroke()
+      }
+
+      const left = Math.min(...contour.map(x)) - 10
+      const right = Math.max(...contour.map(x)) + 10
+      const top = Math.min(...contour.map(y)) - 9
+      const bottom = Math.max(...contour.map(y)) + 9
+      const arm = Math.min(14, (right - left) * 0.2)
+      context.globalAlpha = 0.7
       context.beginPath()
-      context.arc(x(index), y(index), 1.8, 0, Math.PI * 2)
+      for (const [edgeX, directionX] of [[left, 1], [right, -1]]) {
+        for (const [edgeY, directionY] of [[top, 1], [bottom, -1]]) {
+          context.moveTo(edgeX + directionX * arm, edgeY)
+          context.lineTo(edgeX, edgeY)
+          context.lineTo(edgeX, edgeY + directionY * arm)
+        }
+      }
+      context.stroke()
+
+      context.fillStyle = ink
+      context.globalAlpha = 1
+      context.beginPath()
+      for (const index of landmarksOnScreen) {
+        if (!points[index]) continue
+        context.moveTo(x(index) + 1.45, y(index))
+        context.arc(x(index), y(index), 1.45, 0, Math.PI * 2)
+      }
       context.fill()
     }
-  }, [frame])
 
-  return <canvas className="landmark-overlay" ref={ref} aria-hidden="true" style={frame ? { aspectRatio: frame.aspect } : undefined} />
+    if (still || !previous) {
+      draw(1)
+      return
+    }
+    const started = performance.now()
+    let animation = 0
+    function advance(now: number) {
+      const progress = Math.min(1, (now - started) / 78)
+      draw(1 - (1 - progress) ** 2)
+      if (progress < 1) animation = requestAnimationFrame(advance)
+    }
+    animation = requestAnimationFrame(advance)
+    return () => cancelAnimationFrame(animation)
+  }, [points, aspect, limited, still])
+
+  return <canvas className="landmark-overlay" ref={ref} aria-hidden="true" />
 }
 
 type CameraProps = {
@@ -68,9 +128,10 @@ type CameraProps = {
   model: EngineState
   onStart: () => void
   showLandmarks: boolean
+  still: boolean
 }
 
-export function CameraPanel({ videoRef, status, mode, frame, error, stalled, model, onStart, showLandmarks }: CameraProps) {
+export function CameraPanel({ videoRef, status, mode, frame, error, stalled, model, onStart, showLandmarks, still }: CameraProps) {
   const live = status === 'live'
   const hasFace = Boolean(frame?.landmarks)
   const issue = stalled ? 'stalled' : frame?.issue
@@ -81,7 +142,7 @@ export function CameraPanel({ videoRef, status, mode, frame, error, stalled, mod
       </Badge>} />
       <div className={'camera-view' + (live ? ' live' : '')}>
         <video ref={videoRef} aria-label="Local camera preview" autoPlay playsInline muted className={live && !stalled ? 'visible' : ''} />
-        {live && showLandmarks && <LandmarkOverlay frame={frame} />}
+        {live && showLandmarks && <LandmarkOverlay frame={frame} still={still} />}
         <div className="camera-guides" aria-hidden="true"><i /><i /><i /><i /></div>
         {!live && <div className="camera-idle">
           <div className="camera-idle-icon">{status === 'error' ? <VideoOff size={23} /> : <Camera size={23} />}</div>

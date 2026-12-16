@@ -4,6 +4,7 @@ public/ai-assets/
 playwright-report/
 test-results/
 .vitest/
+.wrangler/
 .env*
 *.log
 .DS_Store

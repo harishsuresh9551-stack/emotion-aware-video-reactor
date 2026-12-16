@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
@@ -28,6 +28,10 @@ async function prepareModel({ name, url, sha256 }) {
   if (!response.ok) throw new Error(name + ' download failed with HTTP ' + response.status)
   const data = Buffer.from(await response.arrayBuffer())
   if (!verify(data)) throw new Error('Checksum mismatch for ' + name)
+  await replaceFile(path, data)
+}
+
+async function replaceFile(path, data) {
   const temporary = path + '.' + process.pid + '.tmp'
   try {
     await writeFile(temporary, data)
@@ -42,7 +46,14 @@ const ortFiles = ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs']
 async function copyRuntime(packagePath, files, folder) {
   const target = join(destination, folder)
   await mkdir(target, { recursive: true })
-  await Promise.all(files.map((file) => copyFile(join('node_modules', packagePath, file), join(target, file))))
+  await Promise.all(files.map(async (file) => {
+    const path = join(target, file)
+    const [source, existing] = await Promise.all([
+      readFile(join('node_modules', packagePath, file)),
+      readFile(path).catch(() => null),
+    ])
+    if (!existing?.equals(source)) await replaceFile(path, source)
+  }))
 }
 
 await Promise.all([

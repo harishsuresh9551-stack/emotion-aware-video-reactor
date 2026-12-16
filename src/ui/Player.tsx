@@ -27,13 +27,17 @@ export default function Player({ videoRef, file, onFile, time, duration, playing
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
   const [volume, setVolume] = useState(1)
+  const audibleVolume = useRef(1)
   const [muted, setMuted] = useState(false)
   const [speed, setSpeed] = useState(1)
   const [fullscreen, setFullscreen] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [mediaFailed, setMediaFailed] = useState(false)
+  const silent = muted || volume === 0
 
   useEffect(() => {
     setError(null)
+    setMediaFailed(false)
     const media = videoRef.current
     if (media) {
       media.volume = volume
@@ -61,7 +65,7 @@ export default function Player({ videoRef, file, onFile, time, duration, playing
 
   async function toggle() {
     const media = videoRef.current
-    if (!media || locked) return
+    if (!media || locked || mediaFailed) return
     if (!media.paused) media.pause()
     else {
       try {
@@ -74,9 +78,21 @@ export default function Player({ videoRef, file, onFile, time, duration, playing
   }
 
   function seek(value: number) {
-    if (!videoRef.current || !duration) return
-    videoRef.current.currentTime = Math.max(0, Math.min(duration, value))
-    onTime(videoRef.current.currentTime)
+    const media = videoRef.current
+    if (!media || !duration || mediaFailed) return
+    media.currentTime = Math.max(0, Math.min(duration, value))
+    onTime(media.currentTime)
+  }
+
+  function adjustVolume(next: number, mute: boolean) {
+    if (next > 0) audibleVolume.current = next
+    setVolume(next)
+    setMuted(mute)
+    const media = videoRef.current
+    if (media) {
+      media.volume = next
+      media.muted = mute
+    }
   }
 
   async function toggleFullscreen() {
@@ -111,7 +127,10 @@ export default function Player({ videoRef, file, onFile, time, duration, playing
         if (event.dataTransfer.files[0]) load(event.dataTransfer.files[0])
       }}>
       <PanelHeader icon={Clapperboard} title="Video Player" right={
-        <button type="button" className="button compact" onClick={() => input.current?.click()}><FolderOpen size={15} /> Open video</button>
+        <div className="player-source">
+          {file && <span title={file.name}>{file.name}</span>}
+          <button type="button" className="button compact" onClick={() => input.current?.click()}><FolderOpen size={15} /> Open video</button>
+        </div>
       } />
       <input ref={input} type="file" accept="video/*,.mkv,.m4v,.ogv" hidden onChange={(event) => {
         if (event.currentTarget.files?.[0]) load(event.currentTarget.files[0])
@@ -126,7 +145,11 @@ export default function Player({ videoRef, file, onFile, time, duration, playing
             onEnded={() => onPlayback(false)}
             onTimeUpdate={(event) => onTime(event.currentTarget.currentTime)}
             onDurationChange={(event) => onDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
-            onError={() => setError('This video codec could not be opened. Try MP4 (H.264) or WebM.')} />
+            onError={() => {
+              setMediaFailed(true)
+              onPlayback(false)
+              setError('This video codec could not be opened. Try MP4 (H.264) or WebM.')
+            }} />
         ) : (
           <div className="screen-idle">
             <button type="button" className="hero-play" aria-label="Choose a video" onClick={() => input.current?.click()}><Play size={26} fill="currentColor" strokeWidth={1.5} /></button>
@@ -142,30 +165,21 @@ export default function Player({ videoRef, file, onFile, time, duration, playing
       </div>
       <div className="player-controls">
         <input type="range" className="seek-range" aria-label="Seek video" min={0} max={duration || 1} value={Math.min(time, duration)} step={0.01}
-          disabled={!duration} onChange={(event) => seek(Number(event.target.value))}
+          disabled={!duration || mediaFailed} onChange={(event) => seek(Number(event.target.value))}
           style={{ '--fill': (duration ? 100 * time / duration : 0) + '%' } as React.CSSProperties} />
         <div className="transport">
           <div className="transport-group">
-            <IconButton icon={playing ? Pause : Play} label={playing ? 'Pause video' : 'Play video'} className="play-control" disabled={!file || locked} onClick={() => void toggle()} />
-            <IconButton icon={SkipBack} label="Back 10 seconds" disabled={!duration} onClick={() => seek(time - 10)} />
-            <IconButton icon={SkipForward} label="Forward 10 seconds" disabled={!duration} onClick={() => seek(time + 10)} />
+            <IconButton icon={playing ? Pause : Play} label={playing ? 'Pause video' : 'Play video'} className="play-control" disabled={!file || locked || mediaFailed} onClick={() => void toggle()} />
+            <IconButton icon={SkipBack} label="Back 10 seconds" disabled={!duration || mediaFailed} onClick={() => seek((videoRef.current?.currentTime ?? time) - 10)} />
+            <IconButton icon={SkipForward} label="Forward 10 seconds" disabled={!duration || mediaFailed} onClick={() => seek((videoRef.current?.currentTime ?? time) + 10)} />
             <span className="timecode">{formatTime(time)} <span>/ {formatTime(duration)}</span></span>
           </div>
           <div className="transport-group transport-end">
             <span className="volume-control">
-              <IconButton icon={muted || !volume ? VolumeX : Volume2} label={muted ? 'Unmute video' : 'Mute video'} onClick={() => {
-                setMuted(!muted)
-                if (videoRef.current) videoRef.current.muted = !muted
-              }} />
-              <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} aria-label="Video volume" onChange={(event) => {
-                const value = Number(event.target.value)
-                setVolume(value)
-                setMuted(false)
-                if (videoRef.current) {
-                  videoRef.current.muted = false
-                  videoRef.current.volume = value
-                }
-              }} />
+              <IconButton icon={silent ? VolumeX : Volume2} label={silent ? 'Unmute video' : 'Mute video'}
+                onClick={() => adjustVolume(silent ? audibleVolume.current : volume, !silent)} />
+              <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} aria-label="Video volume"
+                onChange={(event) => adjustVolume(Number(event.target.value), false)} />
             </span>
             <select aria-label="Playback speed" value={speed} onChange={(event) => {
               const value = Number(event.target.value)
