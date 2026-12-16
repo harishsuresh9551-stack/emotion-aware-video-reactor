@@ -1,0 +1,10 @@
+node_modules/
+dist/
+public/ai-assets/
+playwright-report/
+test-results/
+.vitest/
+.env*
+*.log
+.DS_Store
+.vscode/
