@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { BellRing, ChevronLeft, FolderClock, ShieldCheck, Trash2, Volume2 } from 'lucide-react'
+import { BellRing, ChevronLeft, Eye, FolderClock, Play, ShieldCheck, Trash2, Volume2 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import type { Settings } from '../ai/alertness'
 import { deleteSession, listSessions, type Session } from '../session'
 import { formatTime, IconButton, SheetHeading } from './primitives'
 import { SessionStats, Timeline } from './Analytics'
+import { SessionReport } from './SessionReport'
 
 function Dialog({ label, className = '', onClose, children }: { label: string; className?: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -109,6 +110,7 @@ export function HistoryDialog({ onClose, activeId }: { onClose: () => void; acti
         <button type="button" className="button" onClick={() => setSelected(null)}><ChevronLeft size={16} /> All sessions</button>
         <h3>{selected.video ?? 'Camera session'}</h3>
         <SessionStats session={selected} />
+        <SessionReport session={selected} />
         <Timeline events={selected.reactions} duration={selected.videoDuration || selected.monitoredSeconds} time={0} usingVideo={Boolean(selected.video)} />
       </div> : <>
         {state === 'loading' && <p role="status" className="sheet-note">Loading sessions…</p>}
@@ -125,15 +127,22 @@ export function HistoryDialog({ onClose, activeId }: { onClose: () => void; acti
   </Dialog>
 }
 
-export function AlarmDialog({ onDismiss, hasVideo, soundEnabled, still }: { onDismiss: () => void; hasVideo: boolean; soundEnabled: boolean; still: boolean }) {
-  return <Dialog label="Wake-up alarm" className={'alarm-dialog' + (still ? ' still' : '')} onClose={onDismiss}>
+export function AlarmDialog({ onDismiss, onResume, recovered, hasVideo, soundEnabled, still }: {
+  onDismiss: () => void; onResume: () => void; recovered: boolean; hasVideo: boolean; soundEnabled: boolean; still: boolean
+}) {
+  return <Dialog label="Wake-up alarm" className={'alarm-dialog' + (recovered ? ' recovered' : '') + (still ? ' still' : '')} onClose={onDismiss}>
     <motion.div className="alarm-content" initial={still ? false : { scale: 0.93, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
-      <div className="alarm-icon"><BellRing size={43} strokeWidth={1.55} /></div>
-      <p>WAKE-UP ALARM</p>
-      <h2>Are you awake?</h2>
-      <span>Prolonged eye closure detected.{hasVideo ? ' Your video is paused.' : ''}</span>
-      {!soundEnabled && <span className="alarm-muted">Alarm audio is off.</span>}
-      <button type="button" className="button" autoFocus onClick={onDismiss}>Dismiss alarm</button>
+      <div className="alarm-icon">{recovered ? <Eye size={43} strokeWidth={1.5} /> : <BellRing size={43} strokeWidth={1.55} />}</div>
+      <p>{recovered ? 'RECOVERY DETECTED' : 'WAKE-UP ALARM'}</p>
+      <div aria-live="polite">
+        <h2>{recovered ? 'Eyes open again' : 'Are you awake?'}</h2>
+        <span>{recovered ? 'Alarm silenced.' : 'Sustained eye closure detected.'}{hasVideo ? ' Your video is paused.' : ''}</span>
+      </div>
+      {!recovered && !soundEnabled && <span className="alarm-muted">Alarm audio is off.</span>}
+      <div className="alarm-actions">
+        <button type="button" className="button" autoFocus onClick={onDismiss}>{recovered ? 'Stay paused' : 'Dismiss alarm'}</button>
+        {recovered && hasVideo && <button type="button" className="button primary" onClick={onResume}><Play size={16} /> Resume video</button>}
+      </div>
     </motion.div>
   </Dialog>
 }

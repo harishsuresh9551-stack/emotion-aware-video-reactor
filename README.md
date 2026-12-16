@@ -4,11 +4,11 @@ SENTIENCE is a private video studio that pairs local playback with browser-based
 
 ![SENTIENCE desktop studio with the video player, camera panel, reaction timeline, and expression analysis](docs/studio.jpg)
 
-[Live inference screenshot](docs/live.jpg) · [Mobile screenshot](docs/mobile.jpg)
+[Live inference](docs/live.jpg) · [Mobile studio](docs/mobile.jpg) · [Study mode](docs/study.jpg) · [Wake-up alarm](docs/alarm.jpg)
 
 ## Run locally
 
-Requires Node.js 22 or newer and a current browser with WebAssembly and camera support. Use localhost for development and HTTPS for deployments.
+Use Node.js 22.12+ or Node.js 24 LTS and a current browser with WebAssembly and camera support. Use localhost for development and HTTPS for deployments.
 
 ```sh
 npm ci
@@ -20,22 +20,27 @@ On first setup, the asset script downloads two pinned, SHA-256-verified models i
 1. Open or drop a local video into the player. Use an MP4 with H.264 or a WebM for the widest browser support.
 2. Select **Start monitoring**, grant camera access, and face the camera with your eyes comfortably open during calibration.
 3. Select **Enable alarm sound** if you want audible alerts. Use **Settings** to preview a tone and adjust its volume, the closure thresholds, absence pausing, and reduced motion.
-4. Play the video. Select a reaction marker to seek to the corresponding video time. Use **Session History** to review or delete saved activity on this device.
+4. Play the video. Select a reaction marker to seek to the corresponding video time. Open **Session Report** during monitoring or from **Session History** to download a self-contained HTML report.
 
-The default warning starts at two seconds of continuous eye closure. At five seconds, SENTIENCE pauses the video and opens a full-screen wake-up alert. The alarm stays visible until dismissed, and playback resumes only when requested. **Focus** keeps the player and monitors visible. **Cinema** expands the player while continuing any active monitoring.
+The default alert goes from **Awake** to **Warning** after two seconds of continuous eye closure, to **Drowsy** at 3.5 seconds, and to **Alarm** at five seconds. At the alarm threshold, SENTIENCE pauses playback and opens a red wake-up alert. Reopening both eyes for 1.2 seconds of usable tracking silences the alarm and offers **Resume video**. Dismissing an alarm early keeps playback paused and prevents immediate retriggering until the viewer opens their eyes again. **Face Not Detected** and **Tracking limited** interrupt closure timing.
+
+- **Studio** brings together the playback controls, live eye-openness waveform, face tracking, expression probabilities, neural particle orb, timeline, and reporting.
+- **Focus** keeps the player and monitoring panels visible with fewer distractions.
+- **Study** adds a 25-minute study timer, a five-minute break timer, and a private local scratchpad.
+- **Cinema** enters fullscreen on supported browsers and keeps active monitoring in the background. Use Escape or the player’s fullscreen control to return.
 
 ## Architecture
 
 | Layer | Implementation |
 | --- | --- |
 | Playback | React, TypeScript, and Vite drive an HTML video element with a local object URL. Player controls and the reaction timeline share the same playback position. |
-| Camera | A dedicated worker receives at most one transferred frame at a time, up to about 10 per second. MediaPipe Face Landmarker provides 478 landmarks and a face transform on a WASM CPU delegate. If the worker path is unavailable, inference can run on the main thread with frame throttling. |
-| Expressions | ONNX Runtime Web runs the quantized FER+ model in single-threaded WASM. A square grayscale face crop feeds the classifier at up to about two samples per second. Softmax scores drive the Recharts probability display and the React Three Fiber particle orb. |
-| Alertness | The monitor calculates aspect-correct eye ratios, learns an individual open-eye baseline, and uses a time-based closure detector. Tracking gaps, face loss, and large head turns interrupt closure timing. A sustained mouth opening is shown as a possible yawn. |
-| Alarm | Web Audio generates three tones after a direct user gesture enables audio. The alert pauses playback and keeps the alarm latched until dismissed. |
-| Storage | IndexedDB stores session metadata and sampled reactions. Settings stay in local storage. Timecodes are captured when frames are submitted, so inference latency does not shift reaction markers. |
+| Camera | A dedicated worker processes one transferred frame at a time, up to about 10 per second. MediaPipe runs on a WASM CPU delegate and returns 478 landmarks, head pose, and eye-blink coefficients. Frame cadence adapts to processing time. A throttled main-thread path covers browsers without a working worker. |
+| Expressions | ONNX Runtime Web runs quantized FER+ in single-threaded WASM. An aligned grayscale crop applies bounded contrast and brightness correction. Landmark frames continue while the classifier runs. Time-smoothed scores drive the Recharts probability graph and the React Three Fiber orb. Scores clear when the input becomes unreliable. |
+| Alertness | The monitor calibrates open-eye geometry separately for each eye, compensates for modest head angles, and checks both eyes before timing a sustained closure. A live waveform shows eye openness relative to calibration. The dashed line marks the current geometric threshold. |
+| Alarm | Web Audio generates three selectable tones after a direct user gesture enables sound. An observed recovery silences the alarm and keeps its controls open for the viewer. |
+| Storage | IndexedDB stores session duration, usable tracking time, averaged expression scores, eye-openness samples, drowsiness events, and timestamped reactions. Reports keep session time and video time separately. Older sessions remain readable and exportable. Settings and study notes stay in local storage. |
 
-The camera and local video stay on the device. The app requests camera access only, releases camera tracks when monitoring stops, and stores no footage or face landmarks. Session metadata can include local video filenames, expression scores, alert counts, and reaction times.
+The camera and local video stay on the device. The app requests camera access only, releases camera tracks when monitoring stops, and stores no footage or face landmarks. Downloaded reports can contain local filenames, expression scores, eye-openness measurements, and reaction times. Eye openness measures the visible opening relative to the current calibration.
 
 Expression scores estimate visible patterns. They cannot establish how someone feels. Lighting, glasses, pose, camera quality and the training data can affect results. Use the alertness monitor as a viewing aid only. It is unsuitable for driving, medical, or safety-critical use. Browser background throttling and muted device output can affect alarms.
 
@@ -52,20 +57,20 @@ The browser suite runs against the production preview and applies the same site-
 
 | Automated coverage | Method |
 | --- | --- |
-| Normal blinks, sustained closure at both default thresholds, calibration, yawn, absence, recovery | Unit tests with controlled timestamps and eye, mouth, and head measurements |
-| Real landmark and FER+ inference, probability labels, timeline, absence pause, and session persistence | Browser worker with a public-domain portrait delivered through a test camera stream |
+| Blinks, winks, warning and drowsiness thresholds, alarm, automatic recovery, yawn, absence, smoothing, and older report formats | Unit tests with controlled timestamps, measurements, and saved records |
+| Real landmark and FER+ inference, a dimmed and moderately rotated portrait, blackout handling, stalled frames, timeline, and persistence | Browser worker with a public-domain portrait delivered through a test camera stream |
 | Camera permission, denial, teardown, worker fallback, and failed expression download | Chromium's native test camera, a denied permission fixture, and intercepted asset requests |
-| Wake-up dialog, alert over fullscreen playback, automatic pause, dismiss, and sound | Controlled metrics at the browser worker boundary and Web Audio PCM measurement |
-| Upload, drag-and-drop, unsupported codec, seek, playback speed, mute, fullscreen, viewing modes, and responsive layout | Browser interaction with a CC0 WebM fixture |
+| Wake-up dialog over fullscreen playback, automatic pause, silencing after recovery, resume, and sound | Controlled metrics at the worker boundary and Web Audio PCM measurement |
+| Upload, drag-and-drop, unsupported codec, seek, playback speed, mute, cinema, study tools, responsive layout, and report download | Browser interaction with a CC0 WebM fixture |
 
 ### Manual hardware checks
 
 Run these checks on the intended laptop and browser. The automated suite does not verify a physical camera or speakers.
 
 1. Deny camera permissions from the browser prompt, confirm recovery is offered, then grant access and restart monitoring.
-2. Check that the landmark overlay follows a real face in normal lighting. Calibrate with glasses on if you usually wear them. Blink naturally several times and verify that playback continues.
-3. Close your eyes for about five seconds with sound enabled and a video playing. Verify the warning at about two seconds, the red alarm and pause at about five seconds, and audible output from your speakers or headphones. Dismiss the alarm and verify playback stays paused until you press play.
-4. Try turning away, leaving the frame, and covering the camera. Check the absence setting, that brief loss clears closure timing, and that stopping monitoring turns off the webcam indicator.
+2. Check that the landmark overlay follows a real face in daylight and in dimmer light. Calibrate with your usual glasses on, and try moderate turns and head tilt. Confirm the app indicates limited tracking when glare or pose obscures the eyes.
+3. Blink naturally several times and confirm playback continues. Close both eyes for about five seconds with sound enabled. Verify Warning, Drowsy, the red alarm, video pause, and actual sound from the speakers or headphones.
+4. Open both eyes and verify sound stops after a short delay, leaving the video paused. Try both **Resume video** and early **Dismiss alarm**. Leave the frame, cover the camera, and stop monitoring to verify absence handling and camera release on the device.
 
 ## Deploy to Cloudflare Pages
 

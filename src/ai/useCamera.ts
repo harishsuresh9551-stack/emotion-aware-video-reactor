@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import workerEntry from './camera.worker?worker&url'
 import type { Engine } from './engine'
-import type { CameraStatus, EngineMode, EngineState, FrameResult, WorkerReply, WorkerRequest } from './types'
+import type { CameraStatus, EngineMode, EngineState, FrameResult, TrackingIssue, WorkerReply, WorkerRequest } from './types'
 
 const runtimeRoot = new URL(import.meta.env.BASE_URL, window.location.origin)
 const assets = new URL('ai-assets/v1/', runtimeRoot).href
@@ -17,7 +17,7 @@ function cameraError(error: unknown) {
   return error instanceof Error ? error.message : 'Unable to start the camera.'
 }
 
-export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement | null>, onFrame: (frame: FrameResult) => void, onGap: () => void, attempt: number, onCapture: (timestamp: number) => void) {
+export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement | null>, onFrame: (frame: FrameResult) => void, onGap: (issue?: TrackingIssue) => void, attempt: number, onCapture: (timestamp: number) => void) {
   const frameCallback = useRef(onFrame)
   const gapCallback = useRef(onGap)
   const captureCallback = useRef(onCapture)
@@ -29,9 +29,11 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
   const [mode, setMode] = useState<EngineMode | null>(null)
   const [model, setModel] = useState<EngineState>({ expressionLoading: true, expressionError: null })
   const [frame, setFrame] = useState<FrameResult | null>(null)
+  const [stalled, setStalled] = useState(false)
 
   useEffect(() => {
     setFrame(null)
+    setStalled(false)
     setMode(null)
     setError(null)
     if (!enabled) {
@@ -54,7 +56,10 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
     let fallback = false
     let lastFrame = -Infinity
     let lastResult = performance.now()
-    let lastVideoTime = -1
+    let lastVideoFrame = -1
+    let discardBefore = -Infinity
+    let reportedGap = false
+    let cadence = interval
     let raf = 0
     let timeout = 0
     let watchdog = 0
@@ -84,16 +89,23 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
       if (!closed) setModel(next)
     }
 
-    const clearTracking = () => {
+    const clearTracking = (issue?: TrackingIssue) => {
       if (closed) return
       setFrame(null)
-      gapCallback.current()
+      setStalled(issue === 'stalled')
+      gapCallback.current(issue)
     }
 
     const accept = (data: FrameResult) => {
       busy = false
-      if (closed || document.hidden) return
+      if (closed || document.hidden || data.timestamp < discardBefore) return
       lastResult = performance.now()
+      if (reportedGap) {
+        setStalled(false)
+        reportedGap = false
+      }
+      const base = worker ? interval : 140
+      cadence += (Math.max(base, Math.min(240, (lastResult - data.timestamp) * 2.2)) - cadence) * 0.2
       setFrame(data)
       frameCallback.current(data)
     }
@@ -101,15 +113,24 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
     const loop = (now: number) => {
       if (closed) return
       raf = requestAnimationFrame(loop)
-      if (document.hidden || busy || video.readyState < 2 || now - lastFrame < interval || video.currentTime === lastVideoTime) return
+      if (document.hidden || busy || video.readyState < 2 || now - lastFrame < cadence) return
+      const decodedFrames = video.getVideoPlaybackQuality?.().totalVideoFrames
+      const videoFrame = decodedFrames || video.currentTime
+      if (videoFrame === lastVideoFrame) return
       lastFrame = now
-      lastVideoTime = video.currentTime
+      lastVideoFrame = videoFrame
       busy = true
       captureCallback.current(now)
       if (worker) {
         const activeWorker = worker
-        createImageBitmap(video).then((image) => {
-          if (closed || worker !== activeWorker || document.hidden) {
+        const width = video.videoWidth
+        const height = video.videoHeight
+        const scale = Math.min(1, 560 / Math.max(width, height))
+        const imagePromise = scale < 1 ? createImageBitmap(video, {
+          resizeWidth: Math.round(width * scale), resizeHeight: Math.round(height * scale), resizeQuality: 'low',
+        }) : createImageBitmap(video)
+        imagePromise.then((image) => {
+          if (closed || worker !== activeWorker || document.hidden || now < discardBefore) {
             image.close()
             if (worker === activeWorker) busy = false
             return
@@ -125,7 +146,11 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
           if (!closed && worker === activeWorker) void startMain(error)
         })
       } else {
-        engine?.frame(video, now).then(accept).catch((error) => fail('Face tracking stopped. Restart monitoring to retry.', error))
+        try {
+          if (engine) accept(engine.frame(video, now))
+        } catch (error) {
+          fail('Face tracking stopped. Restart monitoring to retry.', error)
+        }
       }
     }
 
@@ -134,17 +159,24 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
       clearInterval(watchdog)
       if (closed) return
       lastResult = performance.now()
+      cadence = next === 'worker' ? interval : 140
+      reportedGap = false
       setMode(next)
       setStatus('live')
       raf = requestAnimationFrame(loop)
       watchdog = window.setInterval(() => {
         if (document.hidden) return
         const gap = performance.now() - lastResult
-        if (gap > 850) clearTracking()
+        if (gap > 850 && !reportedGap) {
+          reportedGap = true
+          discardBefore = performance.now()
+          clearTracking('stalled')
+        }
         if (gap > frameTimeout && busy) {
           if (worker) void startMain(new Error('Camera worker stopped responding'))
           else fail('Face tracking stopped responding. Restart monitoring to retry.')
         }
+        if (gap > 12_000 && !busy) fail('The camera stopped sending frames. Restart monitoring to reconnect.')
       }, 500)
     }
 
@@ -204,6 +236,8 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
 
     const visibility = () => {
       lastResult = performance.now()
+      discardBefore = lastResult
+      reportedGap = false
       clearTracking()
     }
     const streamEnded = () => fail('The camera disconnected. Reconnect it and restart monitoring.')
@@ -242,5 +276,5 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
     }
   }, [enabled, videoRef, attempt])
 
-  return { status, mode, model, error, frame }
+  return { status, mode, model, error, frame, stalled }
 }

@@ -17,10 +17,11 @@ type Props = {
   onPlayback: (playing: boolean) => void
   notice: string | null
   warning: string | null
+  cinemaFullscreen?: boolean
   onNotice: (message: string | null) => void
 }
 
-export default function Player({ videoRef, file, onFile, time, duration, playing, locked, onTime, onDuration, onPlayback, notice, warning, onNotice }: Props) {
+export default function Player({ videoRef, file, onFile, time, duration, playing, locked, onTime, onDuration, onPlayback, notice, warning, onNotice, cinemaFullscreen }: Props) {
   const shell = useRef<HTMLElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
@@ -134,7 +135,9 @@ export default function Player({ videoRef, file, onFile, time, duration, playing
           </div>
         )}
         {dragging && <div className="drop-overlay"><FolderOpen size={28} /> Drop to load your video</div>}
-        {warning && <div className="player-warning" role="alert"><TriangleAlert size={15} /><span>{warning}</span></div>}
+        {warning && <div className="player-warning" role="alert">
+          <TriangleAlert size={15} aria-hidden="true" /><span className="sr-only">Sustained eye closure detected.</span><span aria-hidden="true">{warning}</span>
+        </div>}
         {(error || notice) && <div className={'player-notice' + (error ? ' error' : '')} role={error ? 'alert' : 'status'}>{error ?? notice}</div>}
       </div>
       <div className="player-controls">
@@ -171,7 +174,7 @@ export default function Player({ videoRef, file, onFile, time, duration, playing
             }}>
               {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
             </select>
-            <IconButton icon={fullscreen ? Minimize : Maximize} label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'} onClick={() => void toggleFullscreen()} />
+            <IconButton icon={fullscreen || cinemaFullscreen ? Minimize : Maximize} label={fullscreen || cinemaFullscreen ? 'Exit fullscreen' : 'Fullscreen'} onClick={() => void toggleFullscreen()} />
           </div>
         </div>
       </div>

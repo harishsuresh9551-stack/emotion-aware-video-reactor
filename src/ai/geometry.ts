@@ -17,14 +17,28 @@ export function faceMetrics(points: Point[], aspect: number, matrix?: number[]):
   const pitch = matrix ? Math.atan2(-matrix[9], Math.hypot(matrix[8], matrix[10])) : 0
   const roll = matrix ? Math.atan2(matrix[1], matrix[5]) : 0
   const degrees = 180 / Math.PI
+  // Compensate for mild perspective compression within the usable pose range.
+  const correction = Math.min(1.16, Math.max(0.85, Math.cos(yaw) / Math.max(0.85, Math.cos(pitch))))
+  const eyes: [number, number] = [eye(LEFT_EYE) * correction, eye(RIGHT_EYE) * correction]
 
   return {
-    ear: (eye(LEFT_EYE) + eye(RIGHT_EYE)) / 2,
+    eyes,
+    ear: (eyes[0] + eyes[1]) / 2,
     mouth: distance(13, 14) / Math.max(distance(78, 308), 0.001),
     yaw: yaw * degrees,
     pitch: pitch * degrees,
     roll: roll * degrees,
   }
+}
+
+export function usablePose({ yaw, pitch, roll }: FaceMetrics) {
+  return Math.abs(yaw) <= 37 && Math.abs(pitch) <= 30 && Math.abs(roll) <= 37
+}
+
+export function smoothScores(previous: number[] | null, next: number[], elapsedMs: number) {
+  if (!previous || elapsedMs > 1800) return next
+  const weight = 1 - Math.exp(-Math.max(0, elapsedMs) / 650)
+  return previous.map((score, index) => score + weight * (next[index] - score))
 }
 
 export function softmax(scores: ArrayLike<number>): number[] {

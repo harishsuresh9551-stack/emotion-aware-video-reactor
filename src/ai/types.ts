@@ -2,8 +2,17 @@ export const EXPRESSIONS = ['Neutral', 'Happiness', 'Surprise', 'Sadness', 'Ange
 
 export type Expression = typeof EXPRESSIONS[number]
 export type Point = { x: number; y: number; z: number }
-export type FaceMetrics = { ear: number; mouth: number; yaw: number; pitch: number; roll: number }
+export type FaceMetrics = {
+  ear: number
+  mouth: number
+  yaw: number
+  pitch: number
+  roll: number
+  eyes?: [number, number]
+  blink?: [number, number]
+}
 export type Probabilities = number[]
+export type TrackingIssue = 'lighting' | 'glare' | 'distance' | 'pose' | 'stalled'
 
 export type FrameResult = {
   timestamp: number
@@ -11,6 +20,8 @@ export type FrameResult = {
   metrics: FaceMetrics | null
   probabilities: Probabilities | null
   expressionSample: boolean
+  expressionTimestamp?: number
+  issue?: TrackingIssue
   aspect: number
 }
 
