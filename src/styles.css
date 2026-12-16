@@ -85,7 +85,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .player-panel:fullscreen { border: 0; border-radius: 0; display: flex; width: 100%; height: 100%; background: #09070e; }
 .player-panel:fullscreen .screen { min-height: 0; flex: 1; }
 .player-panel.dragging { border-color: #b898fa; }
-.screen { position: relative; display: grid; isolation: isolate; flex: 1; align-items: center; justify-items: center; min-height: clamp(350px, 29.5vw, 455px); border-block: 1px solid #382947; background: #130d1e url('/art/eclipse.jpg') center 49% / cover no-repeat; }
+.screen { position: relative; display: grid; isolation: isolate; flex: 1; align-items: center; justify-items: center; min-height: clamp(350px, 29.5vw, 455px); border-block: 1px solid #382947; background: #130d1e url('./assets/eclipse.jpg') center 49% / cover no-repeat; }
 .screen::before { content: ""; position: absolute; z-index: -1; inset: 0; background: linear-gradient(180deg, #08051100 24%, #08051142 57%, #08051170 100%); }
 .screen.has-video { background: #060508; }
 .screen.has-video video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: black; cursor: pointer; }

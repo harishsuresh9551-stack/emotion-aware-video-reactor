@@ -15,7 +15,7 @@ npm ci
 npm run dev
 ```
 
-The default development address is [http://localhost:5173/](http://localhost:5173/). Browser camera access also works on the production site's HTTPS origin.
+The default development address uses the GitHub Pages project path. [Open the local studio](http://localhost:5173/emotion-aware-video-reactor/)
 
 On first setup, the asset script downloads two pinned, SHA-256-verified models into `public/ai-assets/v1` and copies the matching WASM runtimes from npm. Both development and production builds serve those files from the app’s own origin. The generated model and runtime directory is ignored by Git.
 
@@ -55,14 +55,14 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-The browser suite runs against the production preview and applies the same site-wide headers used by Cloudflare Pages. Set `SENTIENCE_BROWSER=chrome` to use an installed Chrome channel. Set `SENTIENCE_TEST_URL` to run the same suite against an existing Pages preview or published origin. For Vite development, filter to the real-inference test with `--grep 'real MediaPipe'`.
+The browser suite runs against the production preview at `/emotion-aware-video-reactor/`. Set `SENTIENCE_BROWSER=chrome` to use an installed Chrome channel. Set `SENTIENCE_TEST_URL` to the full app URL, including its path, to run the same suite against a published site. For Vite development, filter to the real-inference test with `--grep 'real MediaPipe'`.
 
 | Automated coverage | Method |
 | --- | --- |
 | Blinks, winks, warning and drowsiness thresholds, alarm, automatic recovery, yawn, absence, smoothing, and older report formats | Unit tests with controlled timestamps, measurements, and saved records |
 | Real landmark and FER+ inference, a dimmed and moderately rotated portrait, blackout handling, stalled frames, timeline, and persistence | Browser worker with a public-domain portrait delivered through a test camera stream |
 | Camera permission, denial, teardown, worker fallback, and failed expression download | Chromium's native test camera, a denied permission fixture, and intercepted asset requests |
-| Production camera policy and model delivery | Browser checks for the camera-only Permissions Policy, secure context, and availability of the same-origin model and WASM assets |
+| Production project path and model delivery | Browser checks for a secure camera context, the favicon and player artwork, and same-origin model and WASM assets under the project path |
 | Wake-up dialog over fullscreen playback, automatic pause, silencing after recovery, resume, and sound | Controlled metrics at the worker boundary and Web Audio PCM measurement |
 | Upload, drag-and-drop, unsupported codec, seek, playback speed, mute, cinema, study tools, responsive layout, and report download | Browser interaction with a CC0 WebM fixture |
 
@@ -75,9 +75,15 @@ Run these checks on the intended laptop and browser. The automated suite does no
 3. Blink naturally several times and confirm playback continues. Close both eyes for about five seconds with sound enabled. Verify Warning, Drowsy, the red alarm, video pause, and actual sound from the speakers or headphones.
 4. Open both eyes and verify sound stops after a short delay, leaving the video paused. Try both **Resume video** and early **Dismiss alarm**. Leave the frame, cover the camera, and stop monitoring to verify absence handling and camera release on the device.
 
+## Deploy to GitHub Pages
+
+The [deployment workflow](.github/workflows/deploy.yml) installs the locked npm dependencies, runs the unit tests, builds the static site and model assets, and publishes `dist` on every push to `main`. The workflow also supports manual dispatch from the Actions tab. Use **GitHub Actions** as the publishing source in the repository’s **Settings → Pages**, and keep HTTPS enforced so the browser can grant camera access. [GitHub Pages workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages/)
+
+Vite’s default base is `/emotion-aware-video-reactor/`. The built worker, model files, WASM runtimes, fonts, and interface assets are served from that path. The browser handles camera permissions and runs inference and session storage locally. [Vite static deployment guide](https://vite.dev/guide/static-deploy#github-pages)
+
 ## Deploy to Cloudflare Pages
 
-Connect this repository to a Pages project, select `main`, and use the repository root. Choose the React (Vite) preset or set **Build command** to `npm run build` and **Build output directory** to `dist`. The `.nvmrc` selects Node 22. The build downloads model assets before bundling and requires no secrets, server, or Cloudflare Functions. Cloudflare serves the camera policy and content security headers from the built `dist/_headers`. [Cloudflare Pages build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/) · [Pages headers](https://developers.cloudflare.com/pages/configuration/headers/)
+Connect this repository to a Pages project, select `main`, and use the repository root. For a Cloudflare site hosted at its domain root, set **Build command** to `npm run build -- --base /` and **Build output directory** to `dist`. The `.nvmrc` selects Node 22. The build downloads model assets before bundling and requires no secrets, server, or Cloudflare Functions. Cloudflare serves the camera policy and content security headers from the built `dist/_headers`. [Cloudflare Pages build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/) · [Pages headers](https://developers.cloudflare.com/pages/configuration/headers/)
 
 For an existing Direct Upload project, Wrangler deploys the same `dist` directory with `wrangler pages deploy dist --project-name <project-name> --branch main`. This requires a Cloudflare account with permission to deploy that project. Use the HTTPS URL returned by Pages and verify camera access in the browser. [Cloudflare Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/)
 

@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 const fixture = (name: string) => resolve('tests/fixtures', name)
 
 async function cameraFixture(page: Page) {
-  await page.route('/__test/astronaut.jpg', (route) => route.fulfill({
+  await page.route('**/__test/astronaut.jpg', (route) => route.fulfill({
     path: fixture('astronaut.jpg'), contentType: 'image/jpeg',
   }))
   await page.addInitScript(() => {
@@ -19,7 +19,7 @@ async function cameraFixture(page: Page) {
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       value: async () => {
         const image = new Image()
-        image.src = '/__test/astronaut.jpg'
+        image.src = new URL('./__test/astronaut.jpg', document.baseURI).href
         await image.decode()
         const canvas = document.createElement('canvas')
         canvas.width = canvas.height = 400
@@ -61,13 +61,27 @@ async function upload(page: Page) {
   return media
 }
 
-test('Pages bundle serves camera permissions and all required local model assets', async ({ page, request }) => {
-  const home = await page.goto('/')
+test('Pages project path serves UI assets, browser camera, and all local models', async ({ page, request, baseURL }) => {
+  const home = await page.goto('./')
   expect(home?.ok()).toBe(true)
-  expect(home?.headers()['permissions-policy']).toContain('camera=(self)')
-  expect(home?.headers()['permissions-policy']).toContain('microphone=()')
-  expect(home?.headers()['content-security-policy']).toContain("'wasm-unsafe-eval'")
+  expect(page.url()).toBe(baseURL)
+  if (!process.env.SENTIENCE_TEST_URL) {
+    expect(home?.headers()['permissions-policy']).toContain('camera=(self)')
+    expect(home?.headers()['permissions-policy']).toContain('microphone=()')
+    expect(home?.headers()['content-security-policy']).toContain("'wasm-unsafe-eval'")
+  }
   expect(await page.evaluate(() => isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function')).toBe(true)
+  await expect(page.getByRole('heading', { name: 'Reactor Studio' })).toBeVisible()
+  const [icon, poster] = await page.evaluate(() => {
+    const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href
+    const screen = document.querySelector('.screen')
+    const poster = screen && getComputedStyle(screen).backgroundImage.match(/url\("([^"]+)"\)/)?.[1]
+    return [favicon, poster]
+  })
+  expect(icon).toBe(new URL('./mark.svg', baseURL).href)
+  expect(poster?.startsWith(new URL('./assets/', baseURL).href)).toBe(true)
+  expect((await request.head(icon!)).headers()['content-type']).toContain('image/svg+xml')
+  expect((await request.head(poster!)).headers()['content-type']).toContain('image/jpeg')
 
   const assets = [
     'face_landmarker.task',
@@ -80,7 +94,7 @@ test('Pages bundle serves camera permissions and all required local model assets
     'ort/ort-wasm-simd-threaded.wasm',
   ]
   await Promise.all(assets.map(async (path) => {
-    const response = await request.head('/ai-assets/v1/' + path)
+    const response = await request.head('./ai-assets/v1/' + path)
     expect(response.ok(), path).toBe(true)
     const headers = response.headers()
     expect(headers['content-type'] ?? '', path).not.toContain('text/html')
@@ -95,7 +109,7 @@ test('Pages bundle serves camera permissions and all required local model assets
 test('desktop and mobile layouts, playback controls, drag and drop, modes, and fullscreen', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.goto('/')
+  await page.goto('./')
   await expect(page.getByRole('heading', { name: 'Reactor Studio' })).toBeVisible()
   await expect(page.locator('.orb-canvas canvas')).toBeVisible({ timeout: 15_000 })
   await page.evaluate(() => document.fonts.ready)
@@ -172,16 +186,16 @@ test('desktop and mobile layouts, playback controls, drag and drop, modes, and f
 
 test('real MediaPipe landmarks and FER+ predictions, absence, saved history, and camera teardown', async ({ page, baseURL }) => {
   const failures: string[] = []
-  const thirdParty: string[] = []
+  const outsideSite: string[] = []
   page.on('console', (message) => {
     // MediaPipe writes its delegate startup information to stderr.
     if (message.type() === 'error' && message.text() !== 'INFO: Created TensorFlow Lite XNNPACK delegate for CPU.') failures.push(message.text())
   })
   page.on('request', (request) => {
-    if (!request.url().startsWith(baseURL + '/') && !request.url().startsWith('blob:')) thirdParty.push(request.url())
+    if (!request.url().startsWith(baseURL!) && !request.url().startsWith('blob:')) outsideSite.push(request.url())
   })
   await cameraFixture(page)
-  await page.goto('/')
+  await page.goto('./')
   const media = await upload(page)
   await media.evaluate((video: HTMLVideoElement) => { video.loop = true })
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -246,7 +260,7 @@ test('real MediaPipe landmarks and FER+ predictions, absence, saved history, and
   expect(html).toContain('Eye openness over the session')
   expect(html).toContain('Viewer absent')
   expect(html).toContain('Mean model probabilities')
-  expect(thirdParty).toEqual([])
+  expect(outsideSite).toEqual([])
   expect(failures).toEqual([])
 })
 
@@ -257,15 +271,15 @@ test('camera permission denial is recoverable', async ({ page }) => {
       value: () => Promise.reject(new DOMException('Denied by test', 'NotAllowedError')),
     })
   })
-  await page.goto('/')
+  await page.goto('./')
   await page.getByRole('button', { name: 'Start monitoring' }).click()
   await expect(page.getByRole('alert')).toContainText('Camera access was blocked')
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
 })
 
-test('browser camera permissions open and release a native Chromium test stream', async ({ context, page }) => {
-  await context.grantPermissions(['camera'])
-  await page.goto('/')
+test('browser camera permissions open and release a native Chromium test stream', async ({ context, page, baseURL }) => {
+  await context.grantPermissions(['camera'], { origin: new URL(baseURL!).origin })
+  await page.goto('./')
   await page.getByRole('button', { name: 'Start monitoring' }).click()
   await expect(page.getByText('Face Not Detected', { exact: true })).toBeVisible({ timeout: 35_000 })
   const live = await page.getByLabel('Local camera preview').evaluateHandle((video: HTMLVideoElement) =>
@@ -279,7 +293,7 @@ test('blocked worker and missing expression model preserve real landmark and eye
   await cameraFixture(page)
   await page.route('**/camera-worker.js', (route) => route.abort())
   await page.route('**/emotion-ferplus-12-int8.onnx', (route) => route.fulfill({ status: 404, body: 'Missing model' }))
-  await page.goto('/')
+  await page.goto('./')
   await page.getByRole('button', { name: 'Start monitoring' }).click()
   await waitForTracking(page)
   await expect(page.getByText('Compatibility', { exact: true })).toBeVisible()
@@ -320,7 +334,7 @@ test('alarm integration with deterministic landmark metrics, Web Audio output, a
     `,
   }))
   await cameraFixture(page)
-  await page.goto('/')
+  await page.goto('./')
   const media = await upload(page)
   await media.evaluate((video: HTMLVideoElement) => { video.loop = true })
   await page.getByRole('button', { name: 'Enable alarm sound' }).click()

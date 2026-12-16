@@ -1,8 +1,10 @@
 import { defineConfig } from '@playwright/test'
 
 const externalUrl = process.env.SENTIENCE_TEST_URL
-const baseURL = externalUrl ?? 'http://localhost:4173'
-const developmentCertificate = /^https:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(baseURL)
+const site = new URL(externalUrl ?? 'http://localhost:4173/emotion-aware-video-reactor/')
+if (!site.pathname.endsWith('/')) site.pathname += '/'
+const baseURL = site.href
+const developmentCertificate = site.protocol === 'https:' && ['localhost', '127.0.0.1'].includes(site.hostname)
 
 export default defineConfig({
   testDir: './tests',

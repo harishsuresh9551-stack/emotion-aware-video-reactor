@@ -12,6 +12,7 @@ const previewHeaders = Object.fromEntries(
 )
 
 export default defineConfig({
+  base: '/emotion-aware-video-reactor/',
   plugins: [react(), tailwindcss()],
   // The bootstrap imports this ES bundle into a classic worker for MediaPipe.
   worker: { format: 'es' },
