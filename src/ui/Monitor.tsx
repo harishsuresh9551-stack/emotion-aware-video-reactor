@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Camera, ScanFace, ShieldCheck, Video, VideoOff } from 'lucide-react'
 import type { CameraStatus, EngineMode, EngineState, FrameResult, Point, TrackingIssue } from '../ai/types'
 import { LEFT_EYE, RIGHT_EYE } from '../ai/geometry'
@@ -24,6 +24,20 @@ function LandmarkOverlay({ frame, still }: { frame: FrameResult | null; still: b
   const points = frame?.landmarks
   const aspect = frame?.aspect ?? 1
   const limited = Boolean(frame?.issue)
+  const [mesh, setMesh] = useState<readonly { start: number; end: number }[]>([])
+
+  useEffect(() => {
+    let active = true
+    void import('@mediapipe/tasks-vision').then(({ FaceLandmarker }) => {
+      if (!active) return
+      const unique = new Map<string, { start: number; end: number }>()
+      for (const edge of FaceLandmarker.FACE_LANDMARKS_TESSELATION) {
+        unique.set(Math.min(edge.start, edge.end) + ':' + Math.max(edge.start, edge.end), edge)
+      }
+      setMesh([...unique.values()])
+    }).catch(() => { /* The feature contours remain available. */ })
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     const canvas = ref.current
@@ -51,8 +65,18 @@ function LandmarkOverlay({ frame, still }: { frame: FrameResult | null; still: b
       context.lineJoin = 'round'
       const ink = limited ? '#f6bd86' : '#95f2ec'
 
-      context.lineWidth = 1.05
       context.strokeStyle = ink
+      context.globalAlpha = 0.16
+      context.lineWidth = 0.7
+      context.beginPath()
+      for (const { start, end } of mesh) {
+        if (!points[start] || !points[end]) continue
+        context.moveTo(x(start), y(start))
+        context.lineTo(x(end), y(end))
+      }
+      context.stroke()
+
+      context.lineWidth = 1.05
       context.globalAlpha = 0.51
       for (const indices of [contour, lips, nose, ...brows]) {
         context.beginPath()
@@ -110,7 +134,7 @@ function LandmarkOverlay({ frame, still }: { frame: FrameResult | null; still: b
     }
     animation = requestAnimationFrame(advance)
     return () => cancelAnimationFrame(animation)
-  }, [points, aspect, limited, still])
+  }, [points, aspect, limited, still, mesh])
 
   return <canvas className="landmark-overlay" ref={ref} aria-hidden="true" />
 }
