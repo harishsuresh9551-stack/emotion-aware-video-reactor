@@ -21,8 +21,25 @@ export function faceMetrics(points: Point[], aspect: number, matrix?: number[]):
   const correction = Math.min(1.16, Math.max(0.85, Math.cos(yaw) / Math.max(0.85, Math.cos(pitch))))
   const eyes: [number, number] = [eye(LEFT_EYE) * correction, eye(RIGHT_EYE) * correction]
 
+  // Project each iris onto its eye-local vertical axis to reduce roll sensitivity.
+  function irisOffset(a: number, b: number, iris: number) {
+    const center = points[iris]
+    if (!center) return null
+    const left = points[a]
+    const right = points[b]
+    const dx = (right.x - left.x) * aspect
+    const dy = right.y - left.y
+    const widthSquared = dx * dx + dy * dy
+    if (widthSquared < 0.00001) return null
+    return ((center.y - left.y) * dx - (center.x - left.x) * aspect * dy) / widthSquared
+  }
+  const leftGaze = irisOffset(33, 133, 468)
+  const rightGaze = irisOffset(362, 263, 473)
+
   return {
     eyes,
+    gaze: leftGaze === null || rightGaze === null ? undefined : (leftGaze + rightGaze) / 2,
+    poseAvailable: Boolean(matrix),
     ear: (eyes[0] + eyes[1]) / 2,
     mouth: distance(13, 14) / Math.max(distance(78, 308), 0.001),
     yaw: yaw * degrees,

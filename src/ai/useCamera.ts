@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import workerEntry from './camera.worker?worker&url'
 import type { Engine } from './engine'
-import type { CameraStatus, EngineMode, EngineState, FrameResult, TrackingIssue, WorkerReply, WorkerRequest } from './types'
+import type { CameraStatus, EngineMode, EngineState, FrameResult, Mode, TrackingIssue, WorkerReply, WorkerRequest } from './types'
 
 const runtimeRoot = new URL(import.meta.env.BASE_URL, window.location.origin)
 const assets = new URL('ai-assets/v1/', runtimeRoot).href
@@ -17,11 +17,11 @@ function cameraError(error: unknown) {
   return error instanceof Error ? error.message : 'Unable to start the camera.'
 }
 
-export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement | null>, onFrame: (frame: FrameResult) => void, onGap: (issue?: TrackingIssue) => void, attempt: number, onCapture: (timestamp: number) => void) {
+export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement | null>, onFrame: (frame: FrameResult) => void, onGap: (issue?: TrackingIssue) => void, attempt: number, monitoringMode: Mode) {
   const frameCallback = useRef(onFrame)
   const gapCallback = useRef(onGap)
-  const captureCallback = useRef(onCapture)
-  captureCallback.current = onCapture
+  const requestedMode = useRef(monitoringMode)
+  requestedMode.current = monitoringMode
   frameCallback.current = onFrame
   gapCallback.current = onGap
   const [status, setStatus] = useState<CameraStatus>('off')
@@ -120,7 +120,7 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
       lastFrame = now
       lastVideoFrame = videoFrame
       busy = true
-      captureCallback.current(now)
+      const mode = requestedMode.current
       if (worker) {
         const activeWorker = worker
         const width = video.videoWidth
@@ -135,7 +135,7 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
             if (worker === activeWorker) busy = false
             return
           }
-          const request: WorkerRequest = { type: 'frame', image, timestamp: now }
+          const request: WorkerRequest = { type: 'frame', image, timestamp: now, mode }
           try {
             activeWorker.postMessage(request, [image])
           } catch (error) {
@@ -147,7 +147,7 @@ export function useCamera(enabled: boolean, videoRef: RefObject<HTMLVideoElement
         })
       } else {
         try {
-          if (engine) accept(engine.frame(video, now))
+          if (engine) accept(engine.frame(video, now, mode))
         } catch (error) {
           fail('Face tracking stopped. Restart monitoring to retry.', error)
         }

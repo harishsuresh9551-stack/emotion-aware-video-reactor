@@ -5,6 +5,11 @@ import { join } from 'node:path'
 const destination = 'public/ai-assets/v1'
 const models = [
   {
+    name: 'efficientdet_lite0_uint8.tflite',
+    url: 'https://storage.googleapis.com/mediapipe-tasks/object_detector/efficientdet_lite0_uint8.tflite',
+    sha256: '2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b',
+  },
+  {
     name: 'face_landmarker.task',
     url: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
     sha256: '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff',

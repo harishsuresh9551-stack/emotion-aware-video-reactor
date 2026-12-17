@@ -16,7 +16,7 @@ self.addEventListener('message', async ({ data }: MessageEvent<WorkerRequest>) =
   }
 
   try {
-    if (engine) send({ type: 'frame', result: engine.frame(data.image, data.timestamp) })
+    if (engine) send({ type: 'frame', result: engine.frame(data.image, data.timestamp, data.mode) })
   } catch (error) {
     send({ type: 'error', message: String(error) })
   } finally {

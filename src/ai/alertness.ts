@@ -7,7 +7,7 @@ export const defaultSettings = {
   alarmSeconds: 5,
   volume: 65,
   sound: 'Pulse' as 'Pulse' | 'Chime' | 'Siren',
-  pauseOnAbsence: false,
+  distractionSeconds: 3,
   reducedMotion: false,
   showLandmarks: true,
 }
@@ -23,7 +23,7 @@ export type AlertSnapshot = {
   openness: number | null
   issue?: TrackingIssue
   yawning: boolean
-  absentPause: boolean
+  blinkStarted: boolean
   alarmStarted: boolean
   drowsyStarted: boolean
   yawnStarted: boolean
@@ -55,8 +55,6 @@ export class AlertnessMonitor {
   private calibrationAt: number | null = null
   private last: number | null = null
   private closedAt: number | null = null
-  private absentAt: number | null = null
-  private absentHandled = false
   private mouthAt: number | null = null
   private yawnActive = false
   private drowsyReported = false
@@ -81,16 +79,15 @@ export class AlertnessMonitor {
   }
 
   gap(issue?: TrackingIssue): AlertSnapshot {
-    this.last = this.absentAt = null
-    this.absentHandled = false
+    this.last = null
     this.clearClosure()
     if (!this.baseline) this.resetCalibration()
     return this.snapshot(issue ? 'unreliable' : 'waiting', { issue })
   }
 
   dismiss() {
+    this.suppressed = this.alarm && !this.recovered
     this.alarm = false
-    this.suppressed = !this.recovered
     this.recovered = false
     this.clearClosure()
   }
@@ -101,7 +98,7 @@ export class AlertnessMonitor {
       closure: 0, progress: this.baseline ? 1 : Math.min(1, this.samples.length / MIN_OPEN_SAMPLES),
       baseline: this.baseline ? (this.baseline[0] + this.baseline[1]) / 2 : null,
       threshold: null, openness: this.openness, yawning: false,
-      absentPause: false, alarmStarted: false, drowsyStarted: false, yawnStarted: false, recovered: this.recovered, ...values,
+      blinkStarted: false, alarmStarted: false, drowsyStarted: false, yawnStarted: false, recovered: this.recovered, ...values,
     }
   }
 
@@ -120,7 +117,7 @@ export class AlertnessMonitor {
     this.samples = []
   }
 
-  update(metrics: FaceMetrics | null, now: number, settings: Settings, playing: boolean, issue?: TrackingIssue): AlertSnapshot {
+  update(metrics: FaceMetrics | null, now: number, settings: Settings, issue?: TrackingIssue): AlertSnapshot {
     const elapsed = this.last === null ? 100 : now - this.last
     if (elapsed > MAX_GAP || elapsed < 0) this.gap()
     this.last = now
@@ -128,14 +125,8 @@ export class AlertnessMonitor {
     if (!metrics) {
       this.clearClosure()
       if (!this.baseline) this.resetCalibration()
-      this.absentAt ??= now
-      const pause = !issue && settings.pauseOnAbsence && playing && !this.absentHandled && now - this.absentAt >= 2000
-      if (pause) this.absentHandled = true
-      if (issue) this.absentAt = null
-      return this.snapshot('absent', { absentPause: pause, issue })
+      return this.snapshot(issue ? 'unreliable' : 'absent', { issue })
     }
-    this.absentAt = null
-    this.absentHandled = false
 
     if (issue || !usablePose(metrics) || !Number.isFinite(metrics.ear)) {
       this.clearClosure()
@@ -159,12 +150,14 @@ export class AlertnessMonitor {
     this.openness = this.openness === null ? openness :
       this.openness + (1 - Math.exp(-Math.max(0, elapsed) / 100)) * (openness - this.openness)
 
+    let blinkStarted = false
     if (closed) {
       this.openAt = this.recoveryAt = null
       if (!this.suppressed) this.closedAt ??= now
     } else {
       this.openAt ??= now
       if (confidentlyOpen || now - this.openAt >= OPEN_CONFIRMATION) {
+        blinkStarted = this.closedAt !== null && this.openAt - this.closedAt <= 400
         this.closedAt = null
         this.drowsyReported = false
       }
@@ -200,7 +193,7 @@ export class AlertnessMonitor {
     }
     const level = closure >= drowsyDelay ? 'drowsy' : closure >= settings.warningSeconds ? 'warning' : 'awake'
     return this.snapshot(level, {
-      threshold: (this.baseline[0] + this.baseline[1]) / 2 * ratio, closure, yawning, alarmStarted, drowsyStarted, yawnStarted,
+      threshold: (this.baseline[0] + this.baseline[1]) / 2 * ratio, closure, yawning, alarmStarted, drowsyStarted, yawnStarted, blinkStarted,
     })
   }
 }

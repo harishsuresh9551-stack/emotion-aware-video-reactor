@@ -6,8 +6,8 @@ import type { FaceMetrics } from '../src/ai/types'
 const open: FaceMetrics = { ear: 0.3, mouth: 0.1, yaw: 0, pitch: 0, roll: 0 }
 const closed: FaceMetrics = { ...open, ear: 0.10 }
 const updates = (monitor: AlertnessMonitor, from: number, to: number, metrics: FaceMetrics | null, settings = defaultSettings) => {
-  for (let now = from; now < to; now += 100) monitor.update(metrics, now, settings, true)
-  return monitor.update(metrics, to, settings, true)
+  for (let now = from; now < to; now += 100) monitor.update(metrics, now, settings)
+  return monitor.update(metrics, to, settings)
 }
 
 describe('alertness', () => {
@@ -15,14 +15,14 @@ describe('alertness', () => {
     const monitor = new AlertnessMonitor()
     expect(updates(monitor, 0, 2200, open).baseline).toBeCloseTo(0.3)
     expect(updates(monitor, 2300, 2500, closed).level).toBe('awake')
-    expect(monitor.update(open, 2600, defaultSettings, true).level).toBe('awake')
+    expect(monitor.update(open, 2600, defaultSettings).level).toBe('awake')
     expect(updates(monitor, 2700, 4600, closed).level).toBe('awake')
-    expect(monitor.update(closed, 4700, defaultSettings, true).level).toBe('warning')
+    expect(monitor.update(closed, 4700, defaultSettings).level).toBe('warning')
     expect(updates(monitor, 4800, 6100, closed).level).toBe('warning')
-    expect(monitor.update(closed, 6200, defaultSettings, true).drowsyStarted).toBe(true)
+    expect(monitor.update(closed, 6200, defaultSettings).drowsyStarted).toBe(true)
     expect(updates(monitor, 6300, 7600, closed).level).toBe('drowsy')
-    expect(monitor.update(closed, 7700, defaultSettings, true).alarmStarted).toBe(true)
-    expect(monitor.update(open, 7800, defaultSettings, true).level).toBe('alarm')
+    expect(monitor.update(closed, 7700, defaultSettings).alarmStarted).toBe(true)
+    expect(monitor.update(open, 7800, defaultSettings).level).toBe('alarm')
     monitor.dismiss()
     expect(updates(monitor, 7900, 14000, closed).alarmStarted).toBe(false)
     expect(updates(monitor, 14100, 14700, open).level).toBe('awake')
@@ -33,34 +33,33 @@ describe('alertness', () => {
     const monitor = new AlertnessMonitor()
     updates(monitor, 0, 2200, open)
     updates(monitor, 2300, 4600, closed)
-    expect(monitor.update(closed, 7000, defaultSettings, true).closure).toBe(0)
-    expect(monitor.update({ ...closed, yaw: 38 }, 7100, defaultSettings, true).level).toBe('unreliable')
-    expect(monitor.update(null, 7200, defaultSettings, true).level).toBe('absent')
-    expect(monitor.update(closed, 7300, defaultSettings, true).closure).toBe(0)
+    expect(monitor.update(closed, 7000, defaultSettings).closure).toBe(0)
+    expect(monitor.update({ ...closed, yaw: 38 }, 7100, defaultSettings).level).toBe('unreliable')
+    expect(monitor.update(null, 7200, defaultSettings).level).toBe('absent')
+    expect(monitor.update(closed, 7300, defaultSettings).closure).toBe(0)
     monitor.gap()
-    expect(monitor.update(closed, 8200, defaultSettings, true).closure).toBe(0)
+    expect(monitor.update(closed, 8200, defaultSettings).closure).toBe(0)
   })
 
   it('uses calibrated sensitivity and customizable times', () => {
     const monitor = new AlertnessMonitor()
     updates(monitor, 0, 2200, open)
     const intermediate = { ...open, ear: 0.20 }
-    expect(monitor.update(intermediate, 2300, { ...defaultSettings, sensitivity: 0 }, true).level).toBe('awake')
+    expect(monitor.update(intermediate, 2300, { ...defaultSettings, sensitivity: 0 }).level).toBe('awake')
     const sensitive = { ...defaultSettings, sensitivity: 100, warningSeconds: 0.5, alarmSeconds: 1.5 }
     expect(updates(monitor, 2400, 2900, intermediate, sensitive).level).toBe('warning')
     expect(updates(monitor, 3000, 3900, intermediate, sensitive).level).toBe('alarm')
   })
 
-  it('pauses on absence when enabled, and counts a sustained mouth opening once', () => {
+  it('reports absence and counts a sustained mouth opening once', () => {
     const monitor = new AlertnessMonitor()
-    const settings = { ...defaultSettings, pauseOnAbsence: true }
-    expect(updates(monitor, 0, 2000, null, settings).absentPause).toBe(true)
-    expect(monitor.update(null, 2100, settings, true).absentPause).toBe(false)
+    const settings = defaultSettings
+    expect(updates(monitor, 0, 2000, null, settings).level).toBe('absent')
     updates(monitor, 2200, 4500, open, settings)
     const yawn = { ...open, mouth: 0.62 }
     expect(updates(monitor, 4600, 5500, yawn, settings).yawnStarted).toBe(false)
-    expect(monitor.update(yawn, 5600, settings, true).yawnStarted).toBe(true)
-    expect(monitor.update(yawn, 5700, settings, true).yawnStarted).toBe(false)
+    expect(monitor.update(yawn, 5600, settings).yawnStarted).toBe(true)
+    expect(monitor.update(yawn, 5700, settings).yawnStarted).toBe(false)
   })
 
   it('calibrates asymmetric eyes, rejects a wink, and requires continuous real observations for recovery', () => {
@@ -71,11 +70,11 @@ describe('alertness', () => {
     expect(updates(monitor, 2300, 7800, wink).level).toBe('awake')
     expect(updates(monitor, 7900, 12900, closed).alarmStarted).toBe(true)
     expect(updates(monitor, 13000, 13600, asymmetric).recovered).toBe(false)
-    expect(monitor.update(asymmetric, 13700, defaultSettings, true, 'lighting').openness).toBeNull()
+    expect(monitor.update(asymmetric, 13700, defaultSettings, 'lighting').openness).toBeNull()
     expect(updates(monitor, 13800, 14900, asymmetric).recovered).toBe(false)
-    expect(monitor.update(asymmetric, 15000, defaultSettings, true).recovered).toBe(true)
+    expect(monitor.update(asymmetric, 15000, defaultSettings).recovered).toBe(true)
     monitor.dismiss()
-    expect(monitor.update(asymmetric, 15100, defaultSettings, true).level).toBe('awake')
+    expect(monitor.update(asymmetric, 15100, defaultSettings).level).toBe('awake')
   })
 })
 

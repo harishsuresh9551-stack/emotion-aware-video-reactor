@@ -27,7 +27,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - name: Install dependencies
         run: npm ci
       - name: Run unit tests
@@ -35,7 +35,7 @@ jobs:
       - name: Build the app and prepare model assets
         run: npm run build
       - name: Upload the static site
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
@@ -52,4 +52,4 @@ jobs:
     steps:
       - name: Publish SENTIENCE
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

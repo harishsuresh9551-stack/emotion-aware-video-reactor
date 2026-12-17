@@ -178,6 +178,6 @@ export default function Orb({ expression, confidence, still }: { expression: num
   const visible = useInView(container, { margin: '160px' })
   const entered = useInView(container, { margin: '160px', once: true })
   return <div className="orb-canvas" aria-hidden="true" ref={container}>
-    {entered ? <OrbViewport color={color} confidence={confidence} moving={expression >= 0 && !still && visible} /> : <Fallback color={color} />}
+    {entered ? <OrbViewport color={color} confidence={confidence} moving={!still && visible} /> : <Fallback color={color} />}
   </div>
 }

@@ -1,11 +1,8 @@
 import { useEffect, useRef, type RefObject } from 'react'
-import { Activity, AudioLines, Camera, ScanFace, ShieldCheck, Video, VideoOff } from 'lucide-react'
-import { ALERT_LABELS, type AlertSnapshot } from '../ai/alertness'
+import { Camera, ScanFace, ShieldCheck, Video, VideoOff } from 'lucide-react'
 import type { CameraStatus, EngineMode, EngineState, FrameResult, Point, TrackingIssue } from '../ai/types'
 import { LEFT_EYE, RIGHT_EYE } from '../ai/geometry'
 import { Badge, PanelHeader } from './primitives'
-import type { SignalPoint } from '../signals'
-import { Signal } from './Signal'
 
 const trackingTips: Record<TrackingIssue, string> = {
   lighting: 'Use soft light in front of your face.',
@@ -126,12 +123,15 @@ type CameraProps = {
   error: string | null
   stalled: boolean
   model: EngineState
+  warning: { title: string; detail: string; critical: boolean; dismiss?: () => void } | null
   onStart: () => void
+  startDisabled: boolean
+  showExpressionError: boolean
   showLandmarks: boolean
   still: boolean
 }
 
-export function CameraPanel({ videoRef, status, mode, frame, error, stalled, model, onStart, showLandmarks, still }: CameraProps) {
+export function CameraPanel({ videoRef, status, mode, frame, error, stalled, model, warning, onStart, startDisabled, showExpressionError, showLandmarks, still }: CameraProps) {
   const live = status === 'live'
   const hasFace = Boolean(frame?.landmarks)
   const issue = stalled ? 'stalled' : frame?.issue
@@ -148,45 +148,19 @@ export function CameraPanel({ videoRef, status, mode, frame, error, stalled, mod
           <div className="camera-idle-icon">{status === 'error' ? <VideoOff size={23} /> : <Camera size={23} />}</div>
           <strong>{status === 'permission' ? 'Allow camera access' : status === 'loading' ? 'Loading face tracking' : status === 'error' ? 'Camera unavailable' : 'Camera is off'}</strong>
           {error ? <span className="camera-error" role="alert">{error}</span> : null}
-          {(status === 'off' || status === 'error') && <button className="camera-action" onClick={onStart} type="button">{status === 'error' ? 'Try again' : 'Enable camera'}</button>}
+          {(status === 'off' || status === 'error') && <button className="camera-action" onClick={onStart} disabled={startDisabled} type="button">{status === 'error' ? 'Try again' : 'Enable camera'}</button>}
         </div>}
-        {live && (issue || !hasFace) && <div className="tracking-instruction">{issue ? trackingTips[issue] : 'Center your face in the frame'}</div>}
+        {live && warning && <div className={'warning-overlay' + (warning.critical ? ' critical' : '')}>
+          <div role="alert"><strong>{warning.title}</strong><span>{warning.detail}</span></div>
+          {warning.dismiss && <button type="button" onClick={warning.dismiss}>Silence alarm</button>}
+        </div>}
+        {live && !warning && (issue || !hasFace) && <div className="tracking-instruction">{issue ? trackingTips[issue] : 'Center your face in the frame'}</div>}
       </div>
       <div className="camera-footer">
         <span><ShieldCheck size={13} /> On-device processing</span>
         <span title={mode === 'main' ? 'Throttled compatibility mode' : undefined}><Video size={13} /> {live ? mode === 'main' ? 'Compatibility' : 'Live feed' : 'Standby'}</span>
       </div>
-      {live && model.expressionError && <p className="model-error" role="status">{model.expressionError}</p>}
-    </section>
-  )
-}
-
-export function AlertnessPanel({ alert, frame, signal, soundEnabled, onSound }: {
-  alert: AlertSnapshot; frame: FrameResult | null; signal: readonly SignalPoint[]; soundEnabled: boolean; onSound: () => void
-}) {
-  const tone = alert.level === 'alarm' || alert.level === 'drowsy' ? 'red' :
-    alert.level === 'warning' || alert.level === 'unreliable' ? 'amber' : alert.level === 'awake' ? 'cyan' : 'muted'
-  const metrics = frame?.metrics
-  const head = !metrics ? '—' : alert.issue === 'pose' ? 'Off center' : 'In range'
-  const end = signal.at(-1)?.seconds ?? 0
-  const threshold = alert.baseline && alert.threshold !== null ? alert.threshold / alert.baseline * 100 : null
-  return (
-    <section className="panel alertness-panel" aria-label="Alertness monitor">
-      <PanelHeader icon={Activity} title="Alertness Monitor" right={<span role="status"><Badge tone={tone}>{ALERT_LABELS[alert.level]}</Badge></span>} />
-      <div className="live-signal">
-        <div className="signal-caption"><span>Eye openness</span><span>{alert.openness === null ? '—' : Math.round(alert.openness) + '%'}</span></div>
-        <Signal samples={signal} start={end - 12} end={end} threshold={threshold} label="Eye openness over the last 12 seconds" empty="Waiting for calibrated signal" />
-      </div>
-      <div className="metrics">
-        <div><span>Eye ratio</span><strong>{metrics?.ear.toFixed(3) ?? '—'}</strong></div>
-        <div><span>Head position</span><strong className="head-position" title={metrics ?
-          'Yaw ' + Math.round(metrics.yaw) + '°, pitch ' + Math.round(metrics.pitch) + '°, roll ' + Math.round(metrics.roll) + '°' : undefined}>{head}</strong></div>
-        <div><span>Yawning</span><strong>{metrics ? alert.yawning ? 'Possible' : 'Clear' : '—'}</strong></div>
-      </div>
-      {alert.level === 'calibrating' && <div className="calibration"><progress value={alert.progress} max={1} aria-label="Calibration progress" /><span>Look forward with your eyes open.</span></div>}
-      <div className="alertness-footer">
-        <button type="button" className={soundEnabled ? 'sound-enabled' : ''} onClick={onSound}><AudioLines size={14} /> {soundEnabled ? 'Alarm sound enabled' : 'Enable alarm sound'}</button>
-      </div>
+      {live && showExpressionError && model.expressionError && <p className="model-error" role="status">{model.expressionError}</p>}
     </section>
   )
 }

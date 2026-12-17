@@ -1,7 +1,7 @@
-import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision'
+import { FaceLandmarker, FilesetResolver, ObjectDetector } from '@mediapipe/tasks-vision'
 import type { InferenceSession } from 'onnxruntime-web'
 import { faceMetrics, smoothScores, softmax, usablePose } from './geometry'
-import type { EngineState, FrameResult, Point, Probabilities, TrackingIssue } from './types'
+import type { EngineState, FrameResult, Mode, PhoneDetection, Point, Probabilities, TrackingIssue } from './types'
 
 type Image = ImageBitmap | HTMLVideoElement
 type CanvasContext = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
@@ -115,7 +115,54 @@ export async function createEngine(assets: string, onState: (state: EngineState)
   let lastScheduled = -Infinity
   let snapshot: { timestamp: number; values: Probabilities } | null = null
   let probabilities: Probabilities | null = null
+  let phoneDetector: ObjectDetector | null = null
+  let lastPhoneFrame = -Infinity
+  let phone: PhoneDetection | null = null
   let valid = false
+  let state: EngineState = { expressionLoading: true, expressionError: null }
+
+  function updateState(changes: Partial<EngineState>) {
+    if (disposed) return
+    state = { ...state, ...changes }
+    onState(state)
+  }
+
+  function detectPhone(image: Image, timestamp: number, height: number) {
+    if (!state.phone) {
+      updateState({ phone: 'loading' })
+      void ObjectDetector.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: assets + 'efficientdet_lite0_uint8.tflite', delegate: 'CPU' },
+        runningMode: 'VIDEO',
+        categoryAllowlist: ['cell phone'],
+        scoreThreshold: 0.45,
+        maxResults: 1,
+      }).then((detector) => {
+        if (disposed) {
+          detector.close()
+          return
+        }
+        phoneDetector = detector
+        updateState({ phone: 'ready' })
+      }).catch((error) => {
+        if (!disposed) console.error('Phone detector unavailable', error)
+        updateState({ phone: 'error' })
+      })
+    }
+    if (phoneDetector && timestamp - lastPhoneFrame >= 550) {
+      lastPhoneFrame = timestamp
+      try {
+        const detection = phoneDetector.detectForVideo(image, timestamp).detections[0]
+        const box = detection?.boundingBox
+        phone = box ? { confidence: detection.categories[0].score, y: (box.originY + box.height / 2) / height } : null
+      } catch (error) {
+        console.error('Phone detection stopped', error)
+        phoneDetector.close()
+        phoneDetector = null
+        updateState({ phone: 'error' })
+      }
+    }
+    return state.phone === 'ready' && timestamp - lastPhoneFrame < 1100 ? phone : undefined
+  }
   let faceInLastFrame = false
   let badLighting = false
   let glare = false
@@ -131,10 +178,10 @@ export async function createEngine(assets: string, onState: (state: EngineState)
   function expressionFailed(error: unknown) {
     if (disposed) return
     console.error('FER+ model unavailable', error)
-    onState({ expressionLoading: false, expressionError: 'Expression model unavailable. Eye tracking remains active. Restart monitoring to retry.' })
+    updateState({ expressionLoading: false, expressionError: 'Expression model unavailable. Eye tracking remains active. Restart monitoring to retry.' })
   }
 
-  onState({ expressionLoading: true, expressionError: null })
+  updateState({ expressionLoading: true, expressionError: null })
   void (async () => {
     const timer = setTimeout(() => modelDownload.abort(), 25_000)
     try {
@@ -152,7 +199,7 @@ export async function createEngine(assets: string, onState: (state: EngineState)
         return
       }
       session = loaded
-      onState({ expressionLoading: false, expressionError: null })
+      updateState({ expressionLoading: false, expressionError: null })
     } catch (error) {
       expressionFailed(error)
     } finally {
@@ -195,7 +242,7 @@ export async function createEngine(assets: string, onState: (state: EngineState)
   }
 
   return {
-    frame(image: Image, timestamp: number): FrameResult {
+    frame(image: Image, timestamp: number, mode: Mode): FrameResult {
       if (timestamp - lastFrame > 750) resetExpression()
       lastFrame = timestamp
       const width = 'videoWidth' in image ? image.videoWidth : image.width
@@ -215,7 +262,7 @@ export async function createEngine(assets: string, onState: (state: EngineState)
         else if (Math.abs(landmarks[263].x - landmarks[33].x) * width < 34) issue = 'distance'
       }
 
-      const due = Boolean(session && !classifying && timestamp - lastScheduled >= EXPRESSION_INTERVAL)
+      const due = Boolean(mode === 'expression' && session && !classifying && timestamp - lastScheduled >= EXPRESSION_INTERVAL)
       const lightDue = timestamp - lastLight >= LIGHT_INTERVAL || hasFace !== faceInLastFrame
       const crop = context && (lightDue || (landmarks && due && !issue)) ? readCrop(context, image, landmarks, width, height) : null
       faceInLastFrame = hasFace
@@ -226,7 +273,7 @@ export async function createEngine(assets: string, onState: (state: EngineState)
       }
       if (!issue && badLighting) issue = 'lighting'
       else if (!issue && glare) issue = 'glare'
-      if (!landmarks || issue) resetExpression()
+      if (!landmarks || issue || mode !== 'expression') resetExpression()
       else {
         valid = true
         if (due && crop && session) void classify(session, normalizeCrop(crop), timestamp)
@@ -235,12 +282,14 @@ export async function createEngine(assets: string, onState: (state: EngineState)
       const completed = snapshot
       snapshot = null
       return { timestamp, landmarks, metrics, aspect, issue,
+        phone: mode === 'study' ? detectPhone(image, timestamp, height) : undefined,
         probabilities: completed?.values ?? probabilities, expressionSample: Boolean(completed), expressionTimestamp: completed?.timestamp }
     },
     dispose() {
       disposed = true
       modelDownload.abort()
       landmarker.close()
+      phoneDetector?.close()
       if (session && !classifying) {
         void session.release().catch(() => undefined)
         session = null
